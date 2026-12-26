@@ -1,0 +1,400 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 5895da1..016708f 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -309,7 +309,7 @@ endif ()
+ 
+ # Enable warnings after thirdparty
+ add_compile_options(
+-  -Wall -Wextra -Wshadow -Wshadow-field -Wshadow-field-in-constructor-modified -Werror
++  -Wall -Wextra -Wshadow -Wshadow-field -Wshadow-field-in-constructor-modified -Wno-error
+ )
+ 
+ add_subdirectory(src/base)
+@@ -325,6 +325,11 @@ add_subdirectory(src/kernel)
+ add_subdirectory(src/xam)
+ add_subdirectory(src/xbdm)
+ add_subdirectory(src/app)
++if (REXGLUE_PROSPERO)
++  # Host tools and shared-library install/export rules belong to the Linux build.
++  include(cmake/rexglue_sdk.cmake)
++  return()
++endif ()
+ add_subdirectory(src/codegen)
+ 
+ # rex-texpack, the experimental custom texture pack tool. A host tool, so it is not built when
+diff --git a/include/rex/module.h b/include/rex/module.h
+index 534639a..88dd2e2 100644
+--- a/include/rex/module.h
++++ b/include/rex/module.h
+@@ -432,6 +432,14 @@ inline u32 EnumerateModuleInterfaces(const IModule& module, InterfaceType* out,
+  * @param ModuleClass A class deriving from IModule, with a default constructor. One instance exists
+  * as long as the library.
+  */
++#if REX_PLATFORM_PROSPERO
++// Each linked module has a unique C entry so archive extraction is deterministic.
++#define REX_DECLARE_MODULE(ModuleClass) \
++  extern "C" ::rex::IModule* GH_PS5_MODULE() { \
++    static ModuleClass instance; \
++    return &instance; \
++  }
++#else
+ #define REX_DECLARE_MODULE(ModuleClass)                                                           \
+   namespace {                                                                                     \
+   using ReXModuleType = ModuleClass;                                                              \
+@@ -451,3 +459,5 @@ inline u32 EnumerateModuleInterfaces(const IModule& module, InterfaceType* out,
+                                                                  ::rex::u32 capacity) {           \
+     return ::rex::detail::EnumerateModuleInterfaces(ReXModuleInstance(), out, capacity);          \
+   }
++
++#endif
+diff --git a/include/rex/ppc/hook.h b/include/rex/ppc/hook.h
+index c5cca15..b3353ed 100644
+--- a/include/rex/ppc/hook.h
++++ b/include/rex/ppc/hook.h
+@@ -45,7 +45,7 @@
+ // definition of an export (such as Dead Space 2's __imp__XamSwapDisc) take precedence. There the
+ // runtime's exports are weak, so a strong definition in the title replaces them, as an executable's
+ // does over the DLL on Windows.
+-#if REX_PLATFORM_PROSPERO
++#if REX_PLATFORM_PROSPERO && !defined(GHWOR_PS5)
+ #define REX_DETAIL_HOOK_LINKAGE __attribute__((weak))
+ #else
+ #define REX_DETAIL_HOOK_LINKAGE
+diff --git a/src/app/CMakeLists.txt b/src/app/CMakeLists.txt
+index 3e64c98..e8ed214 100644
+--- a/src/app/CMakeLists.txt
++++ b/src/app/CMakeLists.txt
+@@ -1,5 +1,5 @@
+ add_library(rexapp-objects OBJECT app.cpp command_line.cpp lifecycle.cpp title_app.cpp)
+-add_library(rexapp SHARED $<TARGET_OBJECTS:rexapp-objects>)
++add_library(rexapp STATIC $<TARGET_OBJECTS:rexapp-objects>)
+ add_library(rex::app ALIAS rexapp)
+ rex_target_headers(rexapp DIRS app)
+ rexglue_link_host_allocator(rexapp)
+diff --git a/src/apu/CMakeLists.txt b/src/apu/CMakeLists.txt
+index 2afd009..db5c088 100644
+--- a/src/apu/CMakeLists.txt
++++ b/src/apu/CMakeLists.txt
+@@ -1,5 +1,5 @@
+ add_library(rexapu-objects OBJECT audio_health.cpp audio_module.cpp audio_system.cpp mix.cpp)
+-add_library(rexapu SHARED module_entry.cpp $<TARGET_OBJECTS:rexapu-objects>)
++add_library(rexapu STATIC module_entry.cpp $<TARGET_OBJECTS:rexapu-objects>)
+ add_library(rex::apu ALIAS rexapu)
+ rex_target_headers(rexapu DIRS apu)
+ rexglue_link_host_allocator(rexapu)
+diff --git a/src/base/CMakeLists.txt b/src/base/CMakeLists.txt
+index e2453b2..ac7c28a 100644
+--- a/src/base/CMakeLists.txt
++++ b/src/base/CMakeLists.txt
+@@ -1,4 +1,4 @@
+-add_library(rexbase SHARED)
++add_library(rexbase STATIC)
+ 
+ # Each group below names the target it moves to when the library splits.
+ 
+diff --git a/src/base/platform/file_posix.cpp b/src/base/platform/file_posix.cpp
+index 62aac56..1b8052a 100644
+--- a/src/base/platform/file_posix.cpp
++++ b/src/base/platform/file_posix.cpp
+@@ -23,7 +23,10 @@
+ namespace rex::platform {
+ 
+ std::filesystem::path GetExecutablePath() {
+-#if defined(__APPLE__)
++#if REX_PLATFORM_PROSPERO
++  // The native application is mounted read-only at /app0.
++  return "/app0/eboot.bin";
++#elif defined(__APPLE__)
+   u32 size = 0;
+   _NSGetExecutablePath(nullptr, &size);
+   if (size == 0) {
+@@ -61,7 +64,7 @@ std::filesystem::path GetLibraryFolder() {
+ 
+ namespace {
+ 
+-std::filesystem::path GetHomeFolder() {
++[[maybe_unused]] std::filesystem::path GetHomeFolder() {
+   if (auto home = GetEnvironmentValue("HOME"); home && !home->empty()) {
+     return {*home};
+   }
+@@ -88,11 +91,15 @@ bool IsMacAppBundle() {
+ }  // namespace
+ 
+ std::filesystem::path GetUserFolder() {
++#if REX_PLATFORM_PROSPERO
++  return "/data";
++#else
+   if (auto xdg = GetEnvironmentValue("XDG_DATA_HOME"); xdg && !xdg->empty()) {
+     return {*xdg};
+   }
+   const std::filesystem::path home = GetHomeFolder();
+   return home.empty() ? home : home / ".local" / "share";
++#endif
+ }
+ 
+ bool IsPackagedApp() {
+@@ -111,7 +118,9 @@ std::filesystem::path GetUserConfigFolder(std::string_view app_name) {
+   if (name.empty()) {
+     return {};
+   }
+-#if defined(__APPLE__)
++#if REX_PLATFORM_PROSPERO
++  return std::filesystem::path("/data") / name;
++#elif defined(__APPLE__)
+   const std::filesystem::path home = GetHomeFolder();
+   return home.empty() ? home : home / "Library" / "Application Support" / name;
+ #else
+diff --git a/src/filesystem/CMakeLists.txt b/src/filesystem/CMakeLists.txt
+index 4f04205..f976e3a 100644
+--- a/src/filesystem/CMakeLists.txt
++++ b/src/filesystem/CMakeLists.txt
+@@ -20,7 +20,7 @@ add_library(
+ )
+ if (WIN32)
+   target_sources(rexfilesystem-objects PRIVATE host_file_win.cpp)
+-elseif (UNIX)
++elseif (UNIX OR REXGLUE_PROSPERO)
+   target_sources(rexfilesystem-objects PRIVATE host_file_posix.cpp)
+ endif ()
+ set_target_properties(
+@@ -39,7 +39,7 @@ target_link_libraries(
+   PRIVATE excrypt mspack
+ )
+ 
+-add_library(rexfilesystem SHARED module_entry.cpp $<TARGET_OBJECTS:rexfilesystem-objects>)
++add_library(rexfilesystem STATIC module_entry.cpp $<TARGET_OBJECTS:rexfilesystem-objects>)
+ add_library(rex::filesystem ALIAS rexfilesystem)
+ rex_target_headers(rexfilesystem DIRS filesystem)
+ rexglue_link_host_allocator(rexfilesystem)
+diff --git a/src/gpu/CMakeLists.txt b/src/gpu/CMakeLists.txt
+index a27e424..295b56e 100644
+--- a/src/gpu/CMakeLists.txt
++++ b/src/gpu/CMakeLists.txt
+@@ -1,4 +1,4 @@
+-add_library(rexgpu SHARED graphics_module.cpp graphics_system.cpp present_thread.cpp)
++add_library(rexgpu STATIC graphics_module.cpp graphics_system.cpp present_thread.cpp)
+ set(REX_GPU_SCOPE PUBLIC)
+ add_library(rex::gpu ALIAS rexgpu)
+ rex_target_headers(rexgpu DIRS gpu)
+diff --git a/src/gpu/xenos/CMakeLists.txt b/src/gpu/xenos/CMakeLists.txt
+index fb663a2..55da0be 100644
+--- a/src/gpu/xenos/CMakeLists.txt
++++ b/src/gpu/xenos/CMakeLists.txt
+@@ -133,7 +133,7 @@ set(REXGPU_XENOS_PCH_HEADERS
+ 
+ # Adds a Xenos driver library exported as rex::<export_name>.
+ function (rexgpu_xenos_library target export_name description)
+-  add_library(${target} SHARED ${ARGN})
++  add_library(${target} STATIC ${ARGN})
+   rexglue_link_host_allocator(${target})
+   add_library(rex::${export_name} ALIAS ${target})
+   set_target_properties(
+diff --git a/src/gpu/xenos/host/vulkan/vulkan_instance.cpp b/src/gpu/xenos/host/vulkan/vulkan_instance.cpp
+index f961f36..f251dbe 100644
+--- a/src/gpu/xenos/host/vulkan/vulkan_instance.cpp
++++ b/src/gpu/xenos/host/vulkan/vulkan_instance.cpp
+@@ -27,6 +27,9 @@
+ #include "vulkan_moltenvk.h"
+ #endif
+ 
++extern "C" VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL radv_GetInstanceProcAddr(VkInstance, const char*);
++extern "C" VKAPI_ATTR void VKAPI_CALL radv_DestroyInstance(VkInstance, const VkAllocationCallbacks*);
++
+ namespace rex {
+ namespace gpu {
+ namespace vulkan {
+@@ -41,51 +44,8 @@ std::unique_ptr<VulkanInstance> VulkanInstance::Create(const bool with_surface,
+   Functions& ifn = vulkan_instance->functions_;
+ 
+   bool functions_loaded = true;
+-  bool loader_loaded = false;
+-#if REX_PLATFORM_MAC
+-  const MacOSVulkanRuntimePaths macos_runtime_paths = DetectMacOSVulkanRuntimePaths();
+-  ConfigureMacOSVulkanEnvironment(macos_runtime_paths);
+-
+-  std::vector<std::filesystem::path> loader_candidates = macos_runtime_paths.loader_candidates;
+-  loader_candidates.emplace_back(kVulkanLoader);
+-  loader_candidates.emplace_back("libvulkan.dylib");
+-  loader_candidates.emplace_back("libMoltenVK.dylib");
+-
+-  std::vector<std::string> attempted_loader_paths;
+-  attempted_loader_paths.reserve(loader_candidates.size());
+-  for (const std::filesystem::path& candidate : loader_candidates) {
+-    if (candidate.empty()) {
+-      continue;
+-    }
+-    attempted_loader_paths.push_back(candidate.string());
+-    if (vulkan_instance->loader_.Load(candidate)) {
+-      loader_loaded = true;
+-      REXUI_INFO("Loaded Vulkan runtime from {}", candidate.string());
+-      break;
+-    }
+-  }
+-  if (!loader_loaded) {
+-    REXUI_ERROR("Failed to load a Vulkan runtime on macOS");
+-    for (const std::string& attempted_loader_path : attempted_loader_paths) {
+-      REXUI_ERROR("* tried {}", attempted_loader_path);
+-    }
+-    return nullptr;
+-  }
+-#else
+-  loader_loaded = vulkan_instance->loader_.Load(kVulkanLoader);
+-  if (!loader_loaded) {
+-    REXUI_FAIL(nullptr, "Failed to load {}", kVulkanLoader);
+-  }
+-#endif
+-
+-#define REX_VK_LOAD_LOADER_FUNCTION(name) \
+-  functions_loaded &= (ifn.name = vulkan_instance->loader_.GetSymbol<PFN_##name>(#name)) != nullptr;
+-  REX_VK_LOAD_LOADER_FUNCTION(vkGetInstanceProcAddr);
+-  REX_VK_LOAD_LOADER_FUNCTION(vkDestroyInstance);
+-#undef REX_VK_LOAD_LOADER_FUNCTION
+-  if (!functions_loaded) {
+-    REXUI_FAIL(nullptr, "Failed to get Vulkan loader function pointers");
+-  }
++  ifn.vkGetInstanceProcAddr = radv_GetInstanceProcAddr;
++  ifn.vkDestroyInstance = radv_DestroyInstance;
+ 
+   functions_loaded &= (ifn.vkCreateInstance = reinterpret_cast<PFN_vkCreateInstance>(
+                            ifn.vkGetInstanceProcAddr(nullptr, "vkCreateInstance"))) != nullptr;
+diff --git a/src/gpu/xenos/shared_memory.cpp b/src/gpu/xenos/shared_memory.cpp
+index 9b11f7b..6d98487 100644
+--- a/src/gpu/xenos/shared_memory.cpp
++++ b/src/gpu/xenos/shared_memory.cpp
+@@ -11,6 +11,7 @@
+ 
+ #include <algorithm>
+ #include <atomic>
++#include <rex/atomic_ref.h>
+ #include <cstring>
+ #include <memory>
+ #include <utility>
+@@ -433,7 +434,7 @@ bool SharedMemory::RangesValid(const std::pair<u32, u32>* ranges, size_t count)
+     const u32 page_first = start >> page_size_log2_;
+     const u32 page_last = (start + length - 1) >> page_size_log2_;
+     for (u32 block = page_first >> 6; block <= page_last >> 6; ++block) {
+-      u64 valid = std::atomic_ref<u64>(const_cast<u64&>(system_page_flags_valid_[block]))
++      u64 valid = ::rex::atomic_ref<u64>(const_cast<u64&>(system_page_flags_valid_[block]))
+                       .load(std::memory_order_relaxed);
+       if (block == page_first >> 6) {
+         valid |= (u64(1) << (page_first & 63)) - 1;
+diff --git a/src/hid/CMakeLists.txt b/src/hid/CMakeLists.txt
+index a412672..cf6adef 100644
+--- a/src/hid/CMakeLists.txt
++++ b/src/hid/CMakeLists.txt
+@@ -12,7 +12,7 @@ add_library(
+   merge.cpp
+   tap_strum.cpp
+ )
+-add_library(rexhid SHARED module_entry.cpp $<TARGET_OBJECTS:rexhid-objects>)
++add_library(rexhid STATIC module_entry.cpp $<TARGET_OBJECTS:rexhid-objects>)
+ add_library(rex::hid ALIAS rexhid)
+ rex_target_headers(rexhid DIRS hid)
+ rexglue_link_host_allocator(rexhid)
+diff --git a/src/kernel/CMakeLists.txt b/src/kernel/CMakeLists.txt
+index 7798c03..c1989a2 100644
+--- a/src/kernel/CMakeLists.txt
++++ b/src/kernel/CMakeLists.txt
+@@ -1,5 +1,5 @@
+ add_library(rexkernel-objects OBJECT)
+-add_library(rexkernel SHARED module_entry.cpp $<TARGET_OBJECTS:rexkernel-objects>)
++add_library(rexkernel STATIC module_entry.cpp $<TARGET_OBJECTS:rexkernel-objects>)
+ add_library(rex::kernel ALIAS rexkernel)
+ rex_target_headers(rexkernel DIRS kernel)
+ rexglue_link_host_allocator(rexkernel)
+diff --git a/src/ppc/CMakeLists.txt b/src/ppc/CMakeLists.txt
+index aca508d..98cc773 100644
+--- a/src/ppc/CMakeLists.txt
++++ b/src/ppc/CMakeLists.txt
+@@ -1,5 +1,5 @@
+ add_library(
+-  rexppc SHARED
++  rexppc STATIC
+   detour_check.cpp
+   dispatch.cpp
+   embedded_metadata.cpp
+diff --git a/src/ui/CMakeLists.txt b/src/ui/CMakeLists.txt
+index d36630b..e4fc95e 100644
+--- a/src/ui/CMakeLists.txt
++++ b/src/ui/CMakeLists.txt
+@@ -63,7 +63,7 @@ file(WRITE "${REXUI_FONTS_CPP}.tmp" "${_rexui_fonts_content}")
+ configure_file("${REXUI_FONTS_CPP}.tmp" "${REXUI_FONTS_CPP}" COPYONLY)
+ target_sources(rexui-objects PRIVATE "${REXUI_FONTS_CPP}")
+ 
+-add_library(rexui SHARED module_entry.cpp $<TARGET_OBJECTS:rexui-objects>)
++add_library(rexui STATIC module_entry.cpp $<TARGET_OBJECTS:rexui-objects>)
+ add_library(rex::ui ALIAS rexui)
+ rex_target_headers(rexui DIRS ui)
+ rexglue_link_host_allocator(rexui)
+diff --git a/src/ui/prospero/prospero_ui_driver.cpp b/src/ui/prospero/prospero_ui_driver.cpp
+index 1ecb07e..4e1431c 100644
+--- a/src/ui/prospero/prospero_ui_driver.cpp
++++ b/src/ui/prospero/prospero_ui_driver.cpp
+@@ -16,7 +16,6 @@
+ #include <format>
+ #include <memory>
+ 
+-#include <ps5platform/klog.h>
+ #include <rex/logging/log_category.h>
+ #include <rex/platform.h>
+ 
+@@ -46,8 +45,8 @@ std::string_view ProsperoUIDriver::GetName() const {
+ }
+ 
+ Result<void> ProsperoUIDriver::Initialize(IDriverContext&) {
+-  // Mirror the console log into the stderr capture so the title's log reaches the host log.
+-  (void)ps5_klog_capture_stderr("[rexglue] ");
++  // The standalone ELF can unload. Keep stderr with the caller and avoid
++  // installing a detached capture thread that outlives the UI.
+   return Ok();
+ }
+ 
+diff --git a/src/xam/CMakeLists.txt b/src/xam/CMakeLists.txt
+index 15c3c92..915dccf 100644
+--- a/src/xam/CMakeLists.txt
++++ b/src/xam/CMakeLists.txt
+@@ -49,7 +49,7 @@ set(REXXAM_SOURCES
+ list(TRANSFORM REXXAM_SOURCES PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/")
+ 
+ add_library(rexxam-objects OBJECT ${REXXAM_SOURCES})
+-add_library(rexxam SHARED module_entry.cpp $<TARGET_OBJECTS:rexxam-objects>)
++add_library(rexxam STATIC module_entry.cpp $<TARGET_OBJECTS:rexxam-objects>)
+ add_library(rex::xam ALIAS rexxam)
+ rex_target_headers(rexxam DIRS xam)
+ rexglue_link_host_allocator(rexxam)
+diff --git a/src/xbdm/CMakeLists.txt b/src/xbdm/CMakeLists.txt
+index 4f52354..15977ee 100644
+--- a/src/xbdm/CMakeLists.txt
++++ b/src/xbdm/CMakeLists.txt
+@@ -3,7 +3,7 @@ set(REXXBDM_SOURCES xbdm_bodies.cpp xbdm_module.cpp xbdm_stub.cpp)
+ list(TRANSFORM REXXBDM_SOURCES PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/")
+ 
+ add_library(rexxbdm-objects OBJECT ${REXXBDM_SOURCES})
+-add_library(rexxbdm SHARED module_entry.cpp $<TARGET_OBJECTS:rexxbdm-objects>)
++add_library(rexxbdm STATIC module_entry.cpp $<TARGET_OBJECTS:rexxbdm-objects>)
+ add_library(rex::xbdm ALIAS rexxbdm)
+ rexglue_link_host_allocator(rexxbdm)
+ set_target_properties(rexxbdm PROPERTIES EXPORT_NAME xbdm)
+diff --git a/src/base/platform/file.cpp b/src/base/platform/file.cpp
+index 069a2e4..c7f0a60 100644
+--- a/src/base/platform/file.cpp
++++ b/src/base/platform/file.cpp
+@@ -28,11 +28,17 @@ std::filesystem::path GetExecutableFolder() {
+ }
+ 
+ std::filesystem::path GetAppRoot(std::string_view app_name) {
++#if REX_PLATFORM_PROSPERO
++  // The title and early logger share a data root. Never probe the app mount.
++  (void)app_name;
++  return "/data/ghwor";
++#else
+   std::filesystem::path folder = GetExecutableFolder();
+   if (!IsPackagedApp() && IsDirectoryWritable(folder)) {
+     return folder;
+   }
+   return GetUserConfigFolder(app_name);
++#endif
+ }
+ 
+ bool IsDeviceName(std::string_view stem) {

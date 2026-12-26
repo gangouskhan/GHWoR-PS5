@@ -1,0 +1,164 @@
+diff --git a/platform/src/threads.c b/platform/src/threads.c
+index b68ca70..015d7ba 100644
+--- a/platform/src/threads.c
++++ b/platform/src/threads.c
+@@ -13,11 +13,9 @@
+  * whole title, which 256 threads of 2 MiB exceed (the Vulkan CTS's concurrent
+  * image copies start that many, and pthread_create failed). So a consumer that
+  * links with --wrap for pthread_create, pthread_join and pthread_detach gets
+- * these instead: a thread whose attributes place no stack of their own and ask
+- * for less than the main thread's gets the main thread's 2 MiB, in direct
+- * memory, with an unmapped guard page below it. Everything else the caller set
+- * is kept, and a thread that places its own stack or asks for 2 MiB or more is
+- * created as asked.
++ * these instead: use direct memory for all stacks without caller-provided
++ * storage. Keep the 2 MiB minimum and honor larger requests from ReXGlue.
++ * Cache only minimum-size stacks. Large game stacks go back on join.
+  *
+  * A stack is freed once its thread has ended: pthread_join frees it, and a
+  * detached thread's is freed by a reaper thread that joins it once its start
+@@ -50,7 +48,7 @@ int __real_pthread_create(pthread_t *thread, const pthread_attr_t *attributes,
+ int __real_pthread_join(pthread_t thread, void **value);
+ int __real_pthread_detach(pthread_t thread);
+ 
+-#define STACK_GUARD PS5P_PAGE
++#define STACK_GUARD PS5P_DIRECT_UNIT
+ #define STACK_CACHE 32
+ #define STACK_PROTECTION (PS5_KERNEL_PROT_CPU_READ | PS5_KERNEL_PROT_CPU_WRITE)
+ 
+@@ -58,6 +56,7 @@ struct thread_stack {
+    /* The reservation: the guard page, then the stack. */
+    void *base;
+    int64_t direct_start;
++   size_t bytes;
+ };
+ 
+ struct thread_record {
+@@ -84,9 +83,8 @@ static pthread_key_t finish_key;
+ /* ------------------------------------------------------------- the stacks */
+ 
+ static bool
+-stack_map(struct thread_stack *stack)
++stack_map(struct thread_stack *stack, size_t bytes)
+ {
+-   const size_t bytes = PS5_THREAD_STACK_BYTES;
+    void *base = NULL;
+    if (ps5p_reserve_placed(bytes + STACK_GUARD, 0, PS5P_DIRECT_UNIT, -1, &base) != 0)
+       return false;
+@@ -106,26 +104,27 @@ stack_map(struct thread_stack *stack)
+    }
+    stack->base = base;
+    stack->direct_start = start;
++   stack->bytes = bytes;
+    return true;
+ }
+ 
+ static void
+ stack_unmap(const struct thread_stack *stack)
+ {
+-   sceKernelMunmap(stack->base, PS5_THREAD_STACK_BYTES + STACK_GUARD);
+-   sceKernelReleaseDirectMemory(stack->direct_start, PS5_THREAD_STACK_BYTES);
++   sceKernelMunmap(stack->base, stack->bytes + STACK_GUARD);
++   sceKernelReleaseDirectMemory(stack->direct_start, stack->bytes);
+ }
+ 
+ /* Called with the lock held. */
+ static bool
+-stack_take(struct thread_stack *stack)
++stack_take(struct thread_stack *stack, size_t bytes)
+ {
+-   if (cached) {
++   if (bytes == PS5_THREAD_STACK_BYTES && cached) {
+       *stack = cache[--cached];
+       live_stacks++;
+       return true;
+    }
+-   if (!stack_map(stack))
++   if (!stack_map(stack, bytes))
+       return false;
+    live_stacks++;
+    return true;
+@@ -136,7 +135,7 @@ static void
+ stack_give(const struct thread_stack *stack)
+ {
+    live_stacks--;
+-   if (cached < STACK_CACHE)
++   if (stack->bytes == PS5_THREAD_STACK_BYTES && cached < STACK_CACHE)
+       cache[cached++] = *stack;
+    else
+       stack_unmap(stack);
+@@ -285,13 +284,14 @@ create_plain(pthread_t *thread, const pthread_attr_t *attributes, void *(*start)
+ 
+ /* -------------------------------------------------------------- the wraps */
+ 
+-/* A copy of attributes that keeps what the caller set, for a stack of its own;
+- * false when the caller placed the stack itself or asked for one at least as
+- * large as the main thread's. detached says what the caller asked for. */
++/* Keep explicit stack storage owned by the caller. For size-only requests
++ * reserve a direct-memory stack aligned to the platform allocation unit. */
+ static bool
+-stack_attributes(const pthread_attr_t *attributes, pthread_attr_t *copy, bool *detached)
++stack_attributes(const pthread_attr_t *attributes, pthread_attr_t *copy, bool *detached,
++                 size_t *bytes)
+ {
+    *detached = false;
++   *bytes = PS5_THREAD_STACK_BYTES;
+    if (attributes) {
+       /* pthread_attr_getstackaddr, not getstack: glibc's getstack derives an
+        * address even for attributes that place no stack. */
+@@ -299,8 +299,11 @@ stack_attributes(const pthread_attr_t *attributes, pthread_attr_t *copy, bool *d
+       size_t size = 0;
+       if (pthread_attr_getstackaddr(attributes, &address) == 0 && address != NULL)
+          return false;
+-      if (pthread_attr_getstacksize(attributes, &size) == 0 && size >= PS5_THREAD_STACK_BYTES)
++      if (pthread_attr_getstacksize(attributes, &size) != 0 ||
++          size > SIZE_MAX - STACK_GUARD - (PS5P_DIRECT_UNIT - 1))
+          return false;
++      if (size > *bytes)
++         *bytes = ps5p_round_up(size, PS5P_DIRECT_UNIT);
+    }
+    if (pthread_attr_init(copy) != 0)
+       return false;
+@@ -328,7 +331,8 @@ __wrap_pthread_create(pthread_t *thread, const pthread_attr_t *attributes, void
+ {
+    pthread_attr_t copy;
+    bool detached;
+-   if (!stack_attributes(attributes, &copy, &detached))
++   size_t bytes;
++   if (!stack_attributes(attributes, &copy, &detached, &bytes))
+       return create_plain(thread, attributes, start, argument);
+    pthread_once(&key_once, key_create);
+ 
+@@ -343,18 +347,27 @@ __wrap_pthread_create(pthread_t *thread, const pthread_attr_t *attributes, void
+    record->detached = detached;
+ 
+    pthread_mutex_lock(&lock);
+-   const bool have_stack = stack_take(&record->stack);
++   const bool have_stack = stack_take(&record->stack, bytes);
+    pthread_mutex_unlock(&lock);
+    if (!have_stack) {
+-      /* No direct memory: libkernel's own stack, as large as it can. */
++      /* Never silently shorten a game thread's requested stack. */
+       free(record);
+       pthread_attr_setdetachstate(&copy, detached ? PTHREAD_CREATE_DETACHED : PTHREAD_CREATE_JOINABLE);
+-      pthread_attr_setstacksize(&copy, PS5_THREAD_STACK_BYTES);
+-      const int result = create_plain(thread, &copy, start, argument);
++      const int rc = pthread_attr_setstacksize(&copy, bytes);
++      const int result = rc ? rc : create_plain(thread, &copy, start, argument);
+       pthread_attr_destroy(&copy);
+       return result;
+    }
+-   pthread_attr_setstack(&copy, (char *)record->stack.base + STACK_GUARD, PS5_THREAD_STACK_BYTES);
++   const int stack_result = pthread_attr_setstack(&copy, (char *)record->stack.base + STACK_GUARD,
++                                                 record->stack.bytes);
++   if (stack_result != 0) {
++      pthread_mutex_lock(&lock);
++      stack_give(&record->stack);
++      pthread_mutex_unlock(&lock);
++      pthread_attr_destroy(&copy);
++      free(record);
++      return stack_result;
++   }
+ 
+    /* The record is listed before the thread runs, so its end finds it. */
+    pthread_mutex_lock(&lock);

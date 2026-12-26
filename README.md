@@ -1,2 +1,102 @@
-# GHWoR-PS5
-Unofficial PS5 homebrew port of GHWoR: Ultimate Edition by Gustavo Garcia and contributors. Play with a DualSense or a supported guitar and import songs from your own Xbox 360 discs. No game assets included.
+<p align="center"><img src="app/icon.svg" width="124" alt="GHWoR PS5 guitar icon"></p>
+
+# Guitar Hero: Warriors of Rock — Ultimate Edition for PS5
+
+An unofficial native PS5 homebrew port of [Gustavo Garcia and the GHWoR team's Ultimate Edition 2.2.0](https://github.com/ElGuslml/GHWoR-Ultimate-Edition). Play offline with a DualSense or compatible guitar. Import six additional tracklists into Quickplay+ and keep progress separate for each local PS5 user.
+
+**[Download the PS5 app](https://github.com/gangouskhan/GHWoR-PS5/releases/download/v1.0.0/GHWoR-PS5-v1.0.0-native.zip)** · [Release notes](https://github.com/gangouskhan/GHWoR-PS5/releases/latest) · [Installation guide](docs/console.md) · [Troubleshooting](docs/console.md#storage-and-troubleshooting)
+
+> [!IMPORTANT]
+> You need a PS5 homebrew setup that launches directory-style native apps and your own compatible Xbox 360 **Warriors of Rock** ISO. Choose the **native ZIP** under Releases. GitHub's source archives contain the port code. The player package includes the recompiled code and runtime. It contains no disc images, original game executable, music, charts or installed game assets.
+
+## Install and play
+
+1. Extract the native ZIP. Copy `data/homebrew/PPSA98683` to `/data/homebrew/` on the PS5. The app should be at `/data/homebrew/PPSA98683/eboot.bin`.
+2. On a first install, copy `data/ghwor` into `/data/`. Put your **Warriors of Rock** ISO directly in `/data/ghwor/isos/`. Use an uncompressed, single-file Xbox 360 image. Optional discs can go in the same folder.
+3. Refresh the homebrew list and launch the **Guitar Hero: Warriors of Rock** tile. Let Disc Setup finish. Leave enough space for the ISOs, about 6 GiB for the base installation, and extra space for imported songs.
+4. Choose **Quickplay+** to browse imported songs, or start **Quest** to play the Warriors of Rock campaign.
+
+**Updating from a test build?** Close the app and replace only `/data/homebrew/PPSA98683/`. Keep `/data/ghwor/` intact. That folder holds the installation, shared songs, settings, shader cache and local saves. Switch PS5 users and restart the app to change the save owner. These saves are managed by the app and do not sync to PS Plus.
+
+## Song imports
+
+**One base game, six optional tracklists.** You need the Xbox 360 version of **Guitar Hero: Warriors of Rock**. Put any of these Xbox 360 ISOs in `/data/ghwor/isos/` alongside it, or add them later with the app closed. Launch the tile and let Disc Setup finish. The app installs the base game first, then imports supported songs into the shared library.
+
+| Optional Xbox 360 disc | Tracklist entries |
+| --- | ---: |
+| Guitar Hero World Tour | 86 |
+| Guitar Hero: Metallica | 49 |
+| Guitar Hero Smash Hits | 48 |
+| Guitar Hero: Van Halen | 47 |
+| Guitar Hero 5 | 85 |
+| Band Hero | 65 |
+
+Find the imports in **Quickplay+**. Look for a song from the disc in the song list. The game merges duplicate song IDs, so the number of new entries can be lower than the table total. Imports add songs, not separate playable games, Quest chapters, characters, venues or instruments. The PS5 importer uses the discs directly and omits separate desktop export-pack corrections.
+
+**Guitar Hero II, Guitar Hero III: Legends of Rock and Guitar Hero: Aerosmith** supply no songs or characters in this port. Disc Setup quietly skips them. If you already uploaded them, you can remove those copies from the PS5 with the app closed.
+
+**Freeing space after installation** — First launch the base game and check each imported tracklist in Quickplay+. Close the game, then remove only the verified ISO copies from `/data/ghwor/isos/` if you want the space back. Keep your original backups for reinstallation. Leave `assets/` and `userdata/` intact. The installer never deletes an ISO.
+
+## DualSense controls
+
+Choose **Guitar** or **Bass** in the lobby. The DualSense uses the Guitar Hero III controller layout during a song. **Pressing a fret plays the note automatically.** Press the buttons together for a chord, hold them for a sustain, and release and press again for repeated notes.
+
+| In a song | DualSense |
+| --- | --- |
+| 🟢 Green | **L2** |
+| 🔴 Red | **L1** |
+| 🟡 Yellow | **R1** |
+| 🔵 Blue | **R2** |
+| 🟠 Orange | **Cross (×)** |
+| Open bass note | **Circle (○)** |
+| Star Power | Any D-pad direction or click the touchpad |
+| Whammy | Move either analog stick during a sustain |
+| Pause / resume | Options |
+
+**Menu prompts use Xbox buttons.** Use the D-pad to navigate. A means Cross (confirm), B means Circle (back), X means Square, and Y means Triangle. Start means Options and Back means a touchpad click. Once a song starts, Cross plays **orange**.
+
+A physical guitar uses its own fret buttons and strum bar. Use the whammy bar for sustains, tilt the neck or press Share / Create for Star Power, and press Options to pause.
+
+## Supported guitars
+
+Use a **PlayStation** model in PS5 mode. Attach the USB receiver or a supported wired data cable before launch. PS4 mode is also recognized for the devices below.
+
+| Guitar | Connection | Recognized PS5 USB IDs |
+| --- | --- | --- |
+| PDP / Turtle Beach RIFFMASTER | USB receiver | `0e6f:0249` |
+| CRKD Gibson SG | Wired / USB receiver | `3651:1600` / `3651:5600` |
+| CRKD Gibson SG 2026 | Wired / USB receiver | `3651:8600` / `3651:8610` |
+| RedOctane Games Gibson Kramer | USB | `3958:5600` |
+
+**Gibson SG 20th Anniversary** — Check the PlayStation version against the SG IDs above. The port recognizes both generations of SG reports. The anniversary edition still needs a physical test.
+
+**Testing status** — DualSense gameplay has been tested on PS5. Guitar support is experimental. The USB decoder has been tested with sample reports, and live guitar pairing, input timing and compatibility still need confirmation. The PS4 Mad Catz Stratocaster and PDP Jaguar have report decoders only. This build cannot pair Bluetooth guitars. Xbox and six-fret guitars are unsupported.
+
+**Test before installing a disc.** Hold **Triangle** on your DualSense during the opening screen for Fret Test. Look for `RECEIVING` and try every fret, the strum bar, whammy and tilt. Hold Options for two seconds to return. See [Fret Test](docs/diagnostic.md), [guitar IDs and mappings](docs/guitars.md) and [USB troubleshooting](docs/usb.md).
+
+## Graphics
+
+Hold **Options** as your profile appears after Disc Setup. Choose with the D-pad, save with Cross, or cancel with Circle. The app remembers each player's choice. Leave the default **Rhythm** mode selected for 2× upscaling and the original split between gameplay and stage updates.
+
+| Mode | Output from 720p | Notes and HUD target | Stage target |
+| --- | --- | ---: | ---: |
+| **Rhythm** | 1440p · FSR 1 at 2× | 60 FPS | 30 FPS |
+| Stage 60 | 1440p · FSR 1 at 2× | 60 FPS | 60 FPS |
+| Performance | 1080p · FSR 1 at 1.5× | 60 FPS | 30 FPS |
+| Original | 1080p · Bilinear | 60 FPS | 30 FPS |
+
+Stage 60 increases CPU and GPU load. Try Performance if a busy venue affects note scrolling. The [display notes](docs/video.md) explain frame pacing and shader caching.
+
+## Build and report issues
+
+See [building from source](BUILDING.md) and [reporting a problem](CONTRIBUTING.md). Include the port version, mode and controller model. Keep disc images, game files, saves and private logs off GitHub.
+
+## Credits
+
+This is an unofficial PS5 adaptation of **[GHWoR: Ultimate Edition 2.2.0](https://github.com/ElGuslml/GHWoR-Ultimate-Edition)** by **Gustavo Garcia (ElGuslml) and the GHWoR contributors**. Their original recompilation, fixes and features make this port possible.
+
+- [GXNova Launcher](https://github.com/ElGuslml/GXNovaLauncher) provides the disc reader, song conversion and library indexing. [NativeXRenderer](https://github.com/ElGuslml/NativeXRenderer) supplies shared interfaces and the [AMD FSR 1](https://github.com/GPUOpen-Effects/FidelityFX-FSR) headers.
+- [ReXGlue](https://github.com/ElGuslml/rexglue-sdk), [ReXGlue for PS5](https://github.com/renan-marcel/rexglue-sdk-ps5), [PS5 Payload SDK](https://github.com/ps5-payload-dev/sdk), [Prospero platform support](https://github.com/mihawk-99/PS5_PayloadSDK), [PS5 Mesa](https://github.com/mihawk-99/PS5_Mesa) and [PS5 Native App Boilerplate](https://github.com/drakmor/ps5-native-app-boilerplate) provide the runtime, rendering and application foundations.
+- Thanks to [PlasticBand](https://github.com/TheNathannator/PlasticBand) and the Linux HID contributors for documenting guitar reports. The [guitar guide](docs/guitars.md) lists the sources and device IDs.
+
+See the [original team](AUTHORS.md), [required credits](NOTICES.md), [GPL v3 license](LICENSE), [additional terms](ADDITIONAL-TERMS.md) and [third-party notices](THIRD_PARTY_NOTICES.md). Guitar Hero and the original game content belong to their respective rights holders. This fan port is unaffiliated with the original publisher and platform owners.

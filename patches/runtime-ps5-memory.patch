@@ -1,0 +1,125 @@
+diff --git a/src/kernel/memory.cpp b/src/kernel/memory.cpp
+index af50d8b..8ad7b9f 100644
+--- a/src/kernel/memory.cpp
++++ b/src/kernel/memory.cpp
+@@ -363,7 +363,11 @@ GuestAddressSpace::~GuestAddressSpace() {
+   heaps_.physical.Dispose();
+ 
+   if (mapping_ != rex::memory::kFileMappingHandleInvalid) {
++#if !REX_PLATFORM_PROSPERO
+     UnmapViews();
++#endif
++    // Prospero needs the registered aliases here to unmap the shared blocks
++    // before releasing their backing memory and the virtual reservation.
+     rex::memory::CloseFileMappingHandle(mapping_, file_name_);
+     mapping_base_ = nullptr;
+     mapping_ = rex::memory::kFileMappingHandleInvalid;
+@@ -399,7 +403,17 @@ bool GuestAddressSpace::Initialize() {
+     return false;
+   }
+ 
+-#if REX_PLATFORM_MAC
++#if REX_PLATFORM_PROSPERO
++  // CreateFileMappingHandle already reserved a continuous range. The PS5
++  // backend's zero-length query returns its actual base without adding a view.
++  mapping_base_ = static_cast<u8*>(rex::memory::MapFileView(
++      mapping_, nullptr, 0, rex::memory::PageAccess::kReadWrite, 0));
++  if (!mapping_base_ || MapViews(mapping_base_) != 0) {
++    REXSYS_ERROR("PS5 guest memory: unable to map views inside the reserved range");
++    return false;
++  }
++  REXSYS_INFO("PS5 guest memory: registered all views in the reserved range");
++#elif REX_PLATFORM_MAC
+   if (MapViewsMac()) {
+     REXSYS_ERROR("Unable to find a continuous block in the 64bit address space.");
+     REX_ASSERT_ALWAYS();
+@@ -446,22 +460,31 @@ bool GuestAddressSpace::Initialize() {
+   heaps_.ve0000000.Initialize(this, virtual_membase_, kernel::HeapType::kGuestPhysical, 0xE0000000,
+                               0x1FD00000, kPageSize4KiB, &heaps_.physical);
+ 
+-  heaps_.v00000000.AllocFixed(0x00000000, 0x10000, 0x10000,
+-                              kernel::kMemoryAllocationReserve | kernel::kMemoryAllocationCommit,
+-                              !GetRuntimeSettings().protect_zero.Get()
+-                                  ? kernel::kMemoryProtectRead | kernel::kMemoryProtectWrite
+-                                  : kernel::kMemoryProtectNoAccess);
+-  heaps_.physical.AllocFixed(0x1FFF0000, 0x10000, 0x10000, kernel::kMemoryAllocationReserve,
+-                             kernel::kMemoryProtectNoAccess);
++  if (!heaps_.v00000000.AllocFixed(0, 0x10000, 0x10000,
++                                   kernel::kMemoryAllocationReserve | kernel::kMemoryAllocationCommit,
++                                   !GetRuntimeSettings().protect_zero.Get()
++                                       ? kernel::kMemoryProtectRead | kernel::kMemoryProtectWrite
++                                       : kernel::kMemoryProtectNoAccess) ||
++      !heaps_.physical.AllocFixed(0x1FFF0000, 0x10000, 0x10000, kernel::kMemoryAllocationReserve,
++                                  kernel::kMemoryProtectNoAccess)) {
++    REXSYS_ERROR("Guest memory: unable to reserve the guard pages");
++    return false;
++  }
+ 
+-  heaps_.vc0000000.AllocFixed(0xC0000000, 0x01000000, 32,
+-                              kernel::kMemoryAllocationReserve | kernel::kMemoryAllocationCommit,
+-                              kernel::kMemoryProtectRead | kernel::kMemoryProtectWrite);
++  if (!heaps_.vc0000000.AllocFixed(0xC0000000, 0x01000000, 32,
++                                   kernel::kMemoryAllocationReserve | kernel::kMemoryAllocationCommit,
++                                   kernel::kMemoryProtectRead | kernel::kMemoryProtectWrite)) {
++    REXSYS_ERROR("Guest memory: unable to back the initial physical view");
++    return false;
++  }
+ 
+   // Precommit the physical range so the GPU never page faults on it.
+-  rex::memory::AllocFixed(heaps_.physical.TranslateRelative(0), heaps_.physical.GetHeapSize(),
+-                          rex::memory::AllocationType::kCommit,
+-                          rex::memory::PageAccess::kReadWrite);
++  if (!rex::memory::AllocFixed(heaps_.physical.TranslateRelative(0), heaps_.physical.GetHeapSize(),
++                               rex::memory::AllocationType::kCommit,
++                               rex::memory::PageAccess::kReadWrite)) {
++    REXSYS_ERROR("Guest memory: unable to commit physical memory");
++    return false;
++  }
+ 
+   if (!ReserveMMIOBlocks()) {
+     REXSYS_ERROR("Unable to reserve the MMIO register blocks");
+@@ -471,14 +494,20 @@ bool GuestAddressSpace::Initialize() {
+   rex::platform::ExceptionHandler::Install(OnAccessViolation, this);
+ 
+   u32 reserved_physical_address;
+-  heaps_.va0000000.Alloc(0x340000, kPageSize64KiB, kernel::kMemoryAllocationReserve,
+-                         kernel::kMemoryProtectNoAccess, true, &reserved_physical_address);
++  if (!heaps_.va0000000.Alloc(0x340000, kPageSize64KiB, kernel::kMemoryAllocationReserve,
++                              kernel::kMemoryProtectNoAccess, true, &reserved_physical_address)) {
++    REXSYS_ERROR("Guest memory: unable to reserve the title's physical range");
++    return false;
++  }
+ 
+   // A title reads a constant at 0x8000001C in the XEX range.
+   u32 xex_constant_address;
+-  heaps_.v80000000.Alloc(0x40000, kPageSize4KiB, kernel::kMemoryAllocationCommit,
+-                         kernel::kMemoryProtectRead | kernel::kMemoryProtectWrite, false,
+-                         &xex_constant_address);
++  if (!heaps_.v80000000.Alloc(0x40000, kPageSize4KiB, kernel::kMemoryAllocationCommit,
++                              kernel::kMemoryProtectRead | kernel::kMemoryProtectWrite, false,
++                              &xex_constant_address) || xex_constant_address != 0x80000000) {
++    REXSYS_ERROR("Guest memory: unable to commit the XEX constants page");
++    return false;
++  }
+ 
+   *TranslateVirtual<be_u32*>(0x80000000 + 0x1C) = 0x2a6e3f38;
+ 
+@@ -603,6 +632,10 @@ int GuestAddressSpace::MapViews(u8* mapping_base) {
+         kViewRanges[n].virtual_address_end - kViewRanges[n].virtual_address_start + 1,
+         rex::memory::PageAccess::kReadWrite, kViewRanges[n].target_address & page_mask));
+     if (!views_.all_views[n]) {
++#if REX_PLATFORM_PROSPERO
++      REXSYS_ERROR("PS5 guest memory: view {} failed at guest offset 0x{:X}", n,
++                   kViewRanges[n].virtual_address_start);
++#endif
+       UnmapViews();
+       return 1;
+     }
+@@ -615,6 +648,7 @@ void GuestAddressSpace::UnmapViews() {
+     if (views_.all_views[n]) {
+       size_t length = kViewRanges[n].virtual_address_end - kViewRanges[n].virtual_address_start + 1;
+       rex::memory::UnmapFileView(mapping_, views_.all_views[n], length);
++      views_.all_views[n] = nullptr;
+     }
+   }
+ }

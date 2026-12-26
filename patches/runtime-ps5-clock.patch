@@ -1,0 +1,15 @@
+diff --git a/src/base/clock_posix.cpp b/src/base/clock_posix.cpp
+index 9a29e17..7117f40 100644
+--- a/src/base/clock_posix.cpp
++++ b/src/base/clock_posix.cpp
+@@ -18,6 +18,10 @@ u64 Clock::GetHostTickFrequency() noexcept {
+   mach_timebase_info(&info);
+   return static_cast<u64>((1000000000ull * static_cast<u64>(info.denom)) /
+                           static_cast<u64>(info.numer));
++#elif REX_PLATFORM_PROSPERO
++  // GetHostTickCount returns nanoseconds. The spacing between observable
++  // timestamps from clock_getres is not the unit of a timespec.
++  return 1000000000ull;
+ #else
+   timespec res;
+   int error = clock_getres(CLOCK_MONOTONIC, &res);

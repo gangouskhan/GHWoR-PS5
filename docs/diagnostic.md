@@ -1,0 +1,50 @@
+# Fret Test
+
+Hold Triangle on the DualSense while the app shows Disc Setup to open Fret Test. It uses the same USB
+reader, guitar decoder and XInput conversion as the port. No game files are
+needed. The display is silent and shows one guitar at a time.
+
+## Try a guitar
+
+1. Plug in a [supported guitar or receiver](guitars.md), select its PlayStation
+   mode and power on the guitar. The top right should show the model and
+   `RECEIVING`. If it stays amber, check the [USB status messages](usb.md).
+2. Hold a chord on the main frets. Try a second chord on the solo bank. The
+   large keys and small lamps light independently. `BUTTONS` shows the combined
+   hexadecimal button mask sent to the game.
+3. Strum up and down. Each new press increments its direction's counter once.
+   Holding the bar does not add presses. A brief movement lights an arrow for
+   at least 90 ms so a quick stroke is visible.
+4. Move the whammy bar and tilt the guitar. The dials show the mapped travel.
+   The footer shows the original 0–255 readings. The tilt dial reaches 100%
+   before the raw reading reaches 255, following the game's calibration.
+5. Press Share or the mapped P1 button for the Star Power lamp. This checks
+   the button mapping. The separate tilt meter shows the motion input.
+   Tap Options and the left and right directions to test their lamps.
+6. Unplug and reconnect the receiver. Held inputs should clear once the
+   disconnect is detected. The report and strum totals last until exit.
+
+**Hold Options for two seconds to leave Fret Test** on the guitar or the initial user's
+DualSense. A progress line appears below the prompt. When Fret Test sees no
+guitar, a two-minute countdown replaces the raw readings and returns to Disc Setup.
+Press Cross to scan your discs or Triangle to repeat Fret Test. Close the game
+from the PS5 menu. A receiver that keeps sending valid idle reports counts as connected.
+
+## Development checks
+
+The host preview renders the same 1920 × 1080 panel with synthetic input.
+Run it without arguments for the state and drawing checks, or use
+`live`, `waiting` or `error` to write a PPM image.
+
+```sh
+clang++ -std=c++23 -O2 -Iinclude -DGH_DIAGNOSTIC_PREVIEW \
+  src/diagnostic.cpp src/guitar.cpp tests/diagnostic_preview.cpp -o /tmp/fret-preview
+/tmp/fret-preview /tmp/fret-test.ppm live
+```
+
+The PS5 entry point polls at most 64 USB reports per display frame. It counts
+strum edges in order and shows the latest fret state. The optional exit pad
+uses the [homebrew Pad sample layout](https://github.com/PulsarDesk/pulsar-embedded/blob/04acf70b7669b6ce60cabc237685da5563045410/app/src/sce.h#L95-L153)
+and ignores intercepted input. The [display backend](video.md) and the
+diagnostic linked with PS5 Payload SDK v0.50. A physical PS5, controller and
+receiver are still needed to verify the full setup.

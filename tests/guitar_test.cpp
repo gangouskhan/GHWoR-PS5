@@ -1,0 +1,181 @@
+#include "gh/guitar.h"
+
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+
+namespace {
+
+// Keep checks active when CMake builds tests with NDEBUG.
+void check(bool ok, int line) {
+  if (ok) return;
+  std::fprintf(stderr, "guitar test failed at line %d\n", line);
+  std::exit(EXIT_FAILURE);
+}
+
+#define CHECK(expr) check((expr), __LINE__)
+
+void test_ps5() {
+  constexpr uint16_t vid = 0x0e6f;
+  constexpr uint16_t pid = 0x0249;
+  gh::GuitarState state;
+  // Idle PS5 RIFFMASTER report captured by jordanroach2, PS5SX2 issue 103.
+  uint8_t report[64] = {
+      0x01, 0x80, 0x80, 0x80, 0x80, 0x00, 0x00, 0x00,
+      0x0f, 0x00, 0x00, 0x00, 0xae, 0x00, 0x7b, 0x18,
+      0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+      0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x03, 0x01,
+      0x80, 0x00, 0x00, 0x00, 0x80, 0x00, 0x00, 0x00,
+      0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+      0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+      0xf1, 0xca, 0xbf, 0x05, 0xe9, 0x8a, 0xf9, 0x25,
+  };
+  CHECK(gh::decode_guitar(vid, pid, report, sizeof report, state));
+  const auto rest = gh::to_xinput(state);
+  CHECK(rest.buttons == 0 && rest.thumb_rx == -32768 && rest.thumb_ry == 0);
+
+  // Green and orange above, yellow and green below. Up-right and Options.
+  report[8] = 0xa1;
+  report[9] = 0x61;
+  report[41] = 255;
+  report[42] = 255;
+  report[43] = 0x11;
+  report[44] = 0x05;
+  CHECK(gh::decode_guitar(vid, pid, report, sizeof report, state));
+  CHECK(state.frets == 0x11 && state.solo_frets == 5);
+  CHECK(state.start && !state.back && !state.p1);
+  CHECK(state.up && state.right && !state.down && !state.left);
+  const auto chord = gh::to_xinput(state);
+  CHECK(chord.buttons == 0x9119 && chord.thumb_rx == 32767 && chord.thumb_ry == 32767);
+
+  // L3 is also the stick click. It must never synthesize a solo fret.
+  report[8] = 0x0f;
+  report[9] = 0x40;
+  report[43] = report[44] = 0xe0;
+  CHECK(gh::decode_guitar(vid, pid, report, sizeof report, state));
+  CHECK(state.solo_frets == 0 && gh::to_xinput(state).buttons == 0);
+  report[9] = 0x80;
+  CHECK(gh::decode_guitar(vid, pid, report, sizeof report, state));
+  CHECK(state.p1 && !state.back && gh::to_xinput(state).buttons == 0x20);
+  report[9] = 0x10;
+  CHECK(gh::decode_guitar(vid, pid, report, sizeof report, state));
+  CHECK(state.back && !state.p1 && gh::to_xinput(state).buttons == 0x20);
+}
+
+void test_ps4() {
+  gh::GuitarState state;
+  uint8_t report[78] = {1};
+  report[5] = 0x54;  // red and blue, down
+  report[6] = 0x10;
+  report[44] = 128;
+  report[45] = 104;
+  report[46] = 0x0a;
+  report[47] = 0;
+  CHECK(gh::decode_guitar(0x0e6f, 0x024a, report, 64, state));
+  CHECK(state.frets == 10 && state.solo_frets == 0);
+  CHECK(state.down && !state.up && !state.left && !state.right);
+  const auto pad = gh::to_xinput(state);
+  CHECK(pad.buttons == 0x6022 && pad.thumb_rx == 128 && pad.thumb_ry == 20479);
+  report[5] = 8;
+  report[6] = 0;
+  report[46] = 0;
+  report[47] = 0x1f;
+  CHECK(gh::decode_guitar(0x0738, 0x8261, report, sizeof report, state));
+  CHECK(gh::to_xinput(state).buttons == 0xf100);
+  CHECK(gh::decode_guitar(0x0e6f, 0x0173, report, sizeof report, state));
+  CHECK(gh::to_xinput(state).buttons == 0xf100);
+}
+
+void test_device_formats() {
+  const struct {
+    uint16_t vid, pid;
+    bool ps5;
+  } ids[] = {
+      {0x0e6f, 0x0249, true}, {0x0e6f, 0x024a, false},
+      {0x3651, 0x1600, true}, {0x3651, 0x1500, false},
+      {0x3651, 0x5600, true}, {0x3651, 0x5500, false},
+      {0x3651, 0x8600, true}, {0x3651, 0x8500, false},
+      {0x3651, 0x8610, true}, {0x3651, 0x8510, false},
+      {0x3958, 0x5600, true}, {0x3958, 0x5500, false},
+      {0x0738, 0x8261, false}, {0x0e6f, 0x0173, false},
+  };
+  gh::GuitarState state;
+  for (const auto& id : ids) {
+    CHECK(gh::guitar_name(id.vid, id.pid));
+    CHECK(gh::is_ps5_guitar(id.vid, id.pid) == id.ps5);
+    uint8_t report[64] = {1};
+    report[5] = 8;
+    report[7] = 2;
+    report[8] = 15;
+    report[10] = 2;
+    report[41] = 5;
+    report[42] = 6;
+    report[43] = 7;
+    report[44] = 8;
+    report[45] = 9;
+    report[46] = 10;
+    report[47] = 11;
+    CHECK(gh::decode_guitar(id.vid, id.pid, report, sizeof report, state));
+    CHECK(state.whammy == (id.ps5 ? 5 : 8) && state.tilt == (id.ps5 ? 6 : 9));
+    CHECK(state.frets == (id.ps5 ? 7 : 10) && state.solo_frets == (id.ps5 ? 8 : 11));
+    CHECK(state.p1 == (id.vid == 0x3651 || id.vid == 0x3958));
+  }
+}
+
+void test_ranges() {
+  gh::GuitarState state;
+  uint8_t report[64] = {1};
+  const uint16_t directions[] = {1, 9, 8, 10, 2, 6, 4, 5, 0, 0, 0, 0, 0, 0, 0, 0};
+  for (uint8_t hat = 0; hat < 16; ++hat) {
+    report[8] = hat;
+    CHECK(gh::decode_guitar(0x0e6f, 0x0249, report, sizeof report, state));
+    CHECK(gh::to_xinput(state).buttons == directions[hat]);
+  }
+  const uint16_t colors[] = {0x1000, 0x2000, 0x8000, 0x4000, 0x0100};
+  for (unsigned i = 0; i < 5; ++i) {
+    for (unsigned bank = 43; bank <= 44; ++bank) {
+      report[bank] = static_cast<uint8_t>(1u << i);
+      CHECK(gh::decode_guitar(0x0e6f, 0x0249, report, sizeof report, state));
+      CHECK(gh::to_xinput(state).buttons == colors[i]);
+      report[bank] = 0;
+    }
+  }
+  for (unsigned i = 0; i < 256; ++i) {
+    report[41] = report[42] = static_cast<uint8_t>(i);
+    CHECK(gh::decode_guitar(0x0e6f, 0x0249, report, sizeof report, state));
+    const auto pad = gh::to_xinput(state);
+    CHECK(pad.thumb_rx == std::lround(-32768.0 + i / 255.0 * 65535.0));
+    const auto tilt = std::lround(i / 208.0 / 0.8 * 32767.0);
+    CHECK(pad.thumb_ry == (tilt > 32767 ? 32767 : tilt));
+  }
+}
+
+void test_rejects() {
+  gh::GuitarState state;
+  uint8_t report[80] = {1};
+  CHECK(!gh::guitar_name(0x054c, 0x0ce6));
+  CHECK(!gh::decode_guitar(0x054c, 0x0ce6, report, 64, state));
+  CHECK(!gh::decode_guitar(0x0e6f, 0x0249, nullptr, 64, state));
+  for (size_t i = 0; i <= sizeof report; ++i) {
+    if (i == 64) continue;
+    CHECK(!gh::decode_guitar(0x0e6f, 0x0249, report, i, state));
+    CHECK(!gh::decode_guitar(0x0e6f, 0x024a, report, i, state));
+  }
+  state.up = true;
+  state.frets = 0x1f;
+  state.whammy = 255;
+  report[0] = 2;
+  CHECK(!gh::decode_guitar(0x0e6f, 0x0249, report, 64, state));
+  CHECK(gh::to_xinput(state).buttons == 0 && state.whammy == 0);
+}
+
+}  // namespace
+
+int main() {
+  test_ps5();
+  test_ps4();
+  test_device_formats();
+  test_ranges();
+  test_rejects();
+  std::puts("Guitar HID and XInput tests passed.");
+}

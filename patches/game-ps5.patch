@@ -1,0 +1,308 @@
+--- a/src/startup.cpp
++++ b/src/startup.cpp
+@@ -35,22 +35,6 @@
+ 
+ namespace ghwor {
+ namespace {
+-
+-// Whether `folder` is inside the repository the build was made from (the parent of its assets\ folder): a
+-// development build run from out\build\. A copy anywhere else (a release package, an installation) is not, even
+-// on the machine that built it.
+-bool InsideRepository(const std::filesystem::path& folder, const std::filesystem::path& repository_assets) {
+-  std::error_code ec;
+-  auto normal = [&ec](const std::filesystem::path& p) {
+-    std::wstring s = std::filesystem::weakly_canonical(p, ec).generic_wstring();
+-    std::transform(s.begin(), s.end(), s.begin(), [](wchar_t c) { return wchar_t(std::towlower(c)); });
+-    if (!s.empty() && s.back() != L'/') s += L'/';
+-    return s;
+-  };
+-  std::wstring root = normal(repository_assets.parent_path());
+-  std::wstring inside = normal(folder);
+-  return root.size() > 1 && inside.compare(0, root.size(), root) == 0;
+-}
+ 
+ // CRC32 of the default.xex this code was recompiled from (10,006,528 bytes, title ID 41560883, version 0.0.0.1,
+ // media ID 664C4807).
+@@ -449,27 +433,14 @@
+ }  // namespace
+ 
+ std::filesystem::path DefaultGameRoot() {
+-  std::filesystem::path next_to_exe = rex::platform::GetExecutableFolder() / "assets";
+-  if (std::filesystem::exists(next_to_exe / GAME_XEX)) {
+-    return next_to_exe;
+-  }
+-  // The repository's assets\, for a development build run from the repository only: a package or an installation
+-  // uses its own (the launcher extracts the game there), even on the machine that built it.
+-  std::filesystem::path repository = GHWOR_DEFAULT_GAME_ROOT;
+-  if (InsideRepository(rex::platform::GetExecutableFolder(), repository) &&
+-      std::filesystem::exists(repository / GAME_XEX)) {
+-    return repository;
+-  }
+-  // Neither has the game: report the folder next to the executable (the release layout), not a path
+-  // of the machine the build was made on.
+-  return next_to_exe;
++  return "/data/ghwor/assets";
+ }
+ 
+ std::filesystem::path DataFolder() {
+ #if GHWOR_WITH_PROFILES
+   return gxnova::DataFolder();
+ #else
+-  return {};
++  return "/data/ghwor";
+ #endif
+ }
+ 
+@@ -667,7 +638,7 @@
+                            MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2);
+   return answer == IDYES;
+ #else
+-  return true;
++  return false;  // All hooks target this exact executable.
+ #endif
+ }
+ 
+--- a/src/ghwor_app.h
++++ b/src/ghwor_app.h
+@@ -15,7 +15,7 @@
+ #include <rex/utility.h>
+ #include <rex/xam/online.h>
+ 
+-#include <native_x_renderer/native_x_renderer.h>
++#include "gh/ps5_title.h"
+ 
+ #include "streamer.h"
+ #include "generated/default/ghwor_init.h"
+@@ -24,7 +24,7 @@
+ #include "clonehero_online.h"
+ #include "clonehero_songs.h"
+ #include "keyboard.h"
+-#include "native_x_renderer_ghwor.h"
++
+ #include "ingame_menu.h"
+ #include "options.h"
+ #include "player_slots.h"
+@@ -40,41 +40,24 @@
+   GhworApp() : TitleApp("ghwor", kPPCImageConfig) {}
+ 
+  protected:
+-  // Before the SDK reads the command line, ghwor.toml and the environment: the game's settings (and their names before
+-  // SDK 0.13), NativeXRenderer's and this game's profile for it, the settings this game needs on the title layer
+-  // (src/startup.cpp), and GH Warriors of Rock Launcher's options (separate executable, launcher/: ghwor_options.toml)
+-  // over ghwor.toml.
+   rex::Result<void> OnConfigure(rex::SettingsRegistry& settings) override {
+     REX_TRY_VOID(rex::app::TitleApp::OnConfigure(settings));
+     REX_TRY_VOID(ghwor::RegisterSettings(settings));
+-    // NativeXRenderer's settings (native_x_renderer.*, their old names as aliases) and this game's profile for it
+-    // (src/native_x_renderer_ghwor.cpp).
+-    REX_TRY_VOID(native_x_renderer::RegisterSettings(settings));
+-    native_x_renderer::SetProfile(ghwor::NativeXRendererProfile());
+     REX_TRY_VOID(ghwor::SetDefaults(settings));
+     ghwor::LoadLauncherOptions(settings, ghwor::OptionsPath());
++    REX_TRY_VOID(gh::configure_ps5(settings));
+     return rex::Ok();
+   }
+ 
+-  // NativeXRenderer's graphics driver (gpu.driver = native), served by a module of this executable.
++  void OnModules(std::vector<std::string>& libraries) override { libraries.clear(); }
++
+   void OnRegisterModules(std::vector<rex::IModule*>& modules) override {
++    gh::register_systems(modules);
+     rex::app::TitleApp::OnRegisterModules(modules);
+-    native_x_renderer::RegisterModules(modules);
+   }
+ 
+-  // Every source read, the drivers not chosen yet: the settings that follow from others (src/options.cpp) and the mod
+-  // packs the launcher switched on (src/startup.cpp), before the game data is mounted. With one of NativeXRenderer's
+-  // tool modes asked for (the launcher's "Compiling shaders", the developers' pipeline list), no window, sound,
+-  // controller or GPU: OnInit runs it instead of the game.
+   rex::AppSysRequirements GetRequirements() const override {
+     ghwor::ApplyDerivedOptions(REX_SETTINGS());
+-    if (native_x_renderer::ToolModeRequested()) {
+-      for (const char* driver : {"ui.driver", "apu.driver", "gpu.driver"}) {
+-        static_cast<void>(REX_SETTINGS().SetText(rex::SettingLayer::kLock, driver, "none"));
+-      }
+-      static_cast<void>(REX_SETTINGS().SetText(rex::SettingLayer::kLock, "hid.drivers", "none"));
+-      return {};
+-    }
+     ghwor::ConfigureModPacks(REX_SETTINGS(), ghwor::SettingValue<std::filesystem::path>("app.user_root", {}));
+     return rex::app::TitleApp::GetRequirements();
+   }
+@@ -83,14 +66,6 @@
+   rex::Result<void> OnInit() override {
+     REX_TRY_VOID(rex::app::TitleApp::OnInit());
+     const std::filesystem::path game_root = ghwor::SettingValue<std::filesystem::path>("title.game_root", {});
+-    REXLOG_INFO("[startup] {}", native_x_renderer::Describe());
+-    if (native_x_renderer::ToolModeRequested()) {
+-      const int code = native_x_renderer::RunToolMode(
+-          ghwor::NativeXRendererProfile(), game_root,
+-          ghwor::SettingValue<std::filesystem::path>("app.cache_root", {}));
+-      rex::app::RequestShutdown(code);
+-      return rex::Ok();
+-    }
+     REXLOG_INFO("[startup] Started {}", ghwor::ModeText());
+     REXLOG_INFO("[startup] Game files: {}", game_root.string());
+     const std::filesystem::path user_root = ghwor::SettingValue<std::filesystem::path>("app.user_root", {});
+--- a/src/lighting_job.cpp
++++ b/src/lighting_job.cpp
+@@ -27,6 +27,7 @@
+ #include <rex/kernel/title_runtime.h>
+ 
+ #include <atomic>
++#include <rex/atomic_ref.h>
+ #include <cstdint>
+ 
+ 
+@@ -53,7 +54,7 @@
+ 
+ uint32_t LoadAcquire(uint8_t* base, uint32_t address) {
+   const uint32_t value =
+-      std::atomic_ref<uint32_t>(*reinterpret_cast<uint32_t*>(base + address)).load(std::memory_order_acquire);
++      rex::atomic_ref<uint32_t>(*reinterpret_cast<uint32_t*>(base + address)).load(std::memory_order_acquire);
+   return __builtin_bswap32(value);
+ }
+ 
+--- a/src/clonehero_songs.cpp
++++ b/src/clonehero_songs.cpp
+@@ -310,7 +310,7 @@
+       if (last) {
+         entry.size = size;
+         entry.open = [host, size]() -> std::unique_ptr<fs::IFileReader> {
+-          std::FILE* file = _wfopen(host.c_str(), L"rb");
++          std::FILE* file = std::fopen(host.c_str(), "rb");
+           if (!file) return nullptr;
+           return std::make_unique<HostReader>(file, size);
+         };
+@@ -338,10 +338,10 @@
+   // key the file is encrypted with). Not opened here, as AddPacked's.
+   void AddBank(const std::string& name, const std::filesystem::path& host, uint64_t size, const std::string& encrypted) {
+     AddMade("data\\music\\" + name + ".fsb.xen", size, [=]() -> std::unique_ptr<fs::IFileReader> {
+-      std::FILE* file = _wfopen(host.c_str(), L"rb");
++      std::FILE* file = std::fopen(host.c_str(), "rb");
+       if (!file) return nullptr;
+-      _fseeki64(file, 0, SEEK_END);
+-      if (uint64_t(_ftelli64(file)) != size) {
++      fseeko(file, 0, SEEK_END);
++      if (uint64_t(ftello(file)) != size) {
+         const std::u8string path = host.u8string();
+         REXLOG_WARN("[clone hero] {}: {} has changed: the launcher must scan the songs again", name,
+                     std::string(path.begin(), path.end()));
+@@ -445,7 +445,7 @@
+     rex::Result<size_t> Read(std::span<uint8_t> buffer, uint64_t offset) override {
+       std::lock_guard lock(mutex_);
+       if (offset >= size_) return size_t(0);
+-      if (_fseeki64(file_, int64_t(offset), SEEK_SET) != 0) {
++      if (fseeko(file_, int64_t(offset), SEEK_SET) != 0) {
+         return rex::Err<size_t>(fs::BuildError(fs::FileSystemError::kIO, "seek failed"));
+       }
+       return std::fread(buffer.data(), 1, buffer.size(), file_);
+--- a/launcher/audio_file.cpp
++++ b/launcher/audio_file.cpp
+@@ -35,15 +35,15 @@
+ // --- SpanFile ------------------------------------------------------------------------------------------------------------
+ 
+ std::unique_ptr<SpanFile> SpanFile::Open(const FileSpan& span) {
+-  std::FILE* file = _wfopen(span.path.c_str(), L"rb");
++  std::FILE* file = std::fopen(span.path.c_str(), "rb");
+   if (!file) return nullptr;
+   setvbuf(file, nullptr, _IONBF, 0);
+   return std::unique_ptr<SpanFile>(new SpanFile(file, span));
+ }
+ 
+ SpanFile::SpanFile(std::FILE* file, const FileSpan& span) : file_(file), parts_(span.parts), mask_(span.mask) {
+-  if (parts_.empty() && _fseeki64(file_, 0, SEEK_END) == 0) {
+-    parts_.push_back({0, uint64_t(std::max<int64_t>(_ftelli64(file_), 0))});
++  if (parts_.empty() && fseeko(file_, 0, SEEK_END) == 0) {
++    parts_.push_back({0, uint64_t(std::max<int64_t>(ftello(file_), 0))});
+   }
+   for (const FilePart& p : parts_) {
+     starts_.push_back(size_);
+@@ -59,7 +59,7 @@
+   const size_t i = size_t(std::upper_bound(starts_.begin(), starts_.end(), at_) - starts_.begin()) - 1;
+   const uint64_t in = at_ - starts_[i];
+   const size_t want = size_t(std::min<uint64_t>(sizeof buffer_, parts_[i].size - in));
+-  if (_fseeki64(file_, int64_t(parts_[i].offset + in), SEEK_SET) != 0) return false;
++  if (fseeko(file_, int64_t(parts_[i].offset + in), SEEK_SET) != 0) return false;
+   const size_t got = std::fread(buffer_, 1, want, file_);
+   buffer_start_ = at_;
+   buffer_end_ = at_ + got;
+--- a/launcher/texts.cpp
++++ b/launcher/texts.cpp
+@@ -5,7 +5,7 @@
+ #ifndef NOMINMAX
+ #define NOMINMAX
+ #endif
+-#include <windows.h>
++
+ 
+ namespace launcher {
+ namespace {
+@@ -5809,18 +5809,7 @@
+ }  // namespace
+ 
+ uint32_t SystemLanguage() {
+-  switch (PRIMARYLANGID(GetUserDefaultUILanguage())) {
+-    case LANG_GERMAN:
+-      return 3;
+-    case LANG_FRENCH:
+-      return 4;
+-    case LANG_SPANISH:
+-      return 5;
+-    case LANG_ITALIAN:
+-      return 6;
+-    default:
+-      return 1;
+-  }
++  return 1;  // English fallback when the player has not selected a language.
+ }
+ 
+ uint32_t TextsLanguage(uint32_t chosen) {
+--- a/launcher/gxnova_mode.h
++++ b/launcher/gxnova_mode.h
+@@ -32,13 +32,8 @@
+ 
+ namespace detail {
+ 
+-inline std::wstring Environment(const wchar_t* name) {
+-  wchar_t* value = nullptr;
+-  size_t length = 0;
+-  if (_wdupenv_s(&value, &length, name) != 0 || !value) return {};
+-  std::wstring text(value);
+-  std::free(value);
+-  return text;
++inline std::wstring Environment(const wchar_t*) {
++  return {};  // Console builds use the standalone profile.
+ }
+ 
+ struct State {
+--- a/src/qb_script.cpp
++++ b/src/qb_script.cpp
+@@ -8,6 +8,9 @@
+ #include <algorithm>
+ #include <cctype>
+ #include <charconv>
++#include <cstdlib>
++#include <cerrno>
++#include <cctype>
+ #include <cstdio>
+ #include <cstring>
+ #include <map>
+@@ -205,9 +208,15 @@
+     if (std::from_chars(s.data() + 2, s.data() + s.size() - 1, v, 16).ec != std::errc()) return std::nullopt;
+     return v;
+   }
+-  float f = 0;
+-  auto [p, ec] = std::from_chars(s.data(), s.data() + s.size(), f);
+-  if (ec != std::errc() || p != s.data() + s.size()) return std::nullopt;
++  // The SDK's libc++ 18 omits floating-point from_chars. Use a bounded
++  // null-terminated copy, rejecting partial tokens, hex and range errors.
++  if (s.empty() || s.front() == '+' || std::isspace(static_cast<unsigned char>(s.front())) ||
++      s.find_first_of("xX") != std::string_view::npos) return std::nullopt;
++  const std::string text(s);
++  char* end = nullptr;
++  errno = 0;
++  const float f = std::strtof(text.c_str(), &end);
++  if (errno == ERANGE || end != text.c_str() + text.size()) return std::nullopt;
+   return FloatBits(f);
+ }
+ 

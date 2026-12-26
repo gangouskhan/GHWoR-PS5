@@ -1,0 +1,25 @@
+diff --git a/src/song_clock.cpp b/src/song_clock.cpp
+--- a/src/song_clock.cpp
++++ b/src/song_clock.cpp
+@@ -227,9 +227,13 @@
+   }
+ }
+ 
++void GHStartSongStats();
++void GHEndSongStats();
++
+ namespace ghwor {
+ 
+ void SongClockSongEnded() {
++  GHEndSongStats();
+   Report report;
+   {
+     std::lock_guard lock(g_report_mutex);
+@@ -251,6 +255,7 @@
+ 
+ void SongClockSongStarted() {
+   SongClockSongEnded();
++  GHStartSongStats();
+   std::lock_guard lock(g_report_mutex);
+   g_report = {};
+   g_report.active = true;

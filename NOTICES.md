@@ -1,0 +1,27 @@
+# GHWoR for PS5
+
+This homebrew adaptation adds PS5 startup, disc setup, song import, input, display, audio and build tooling. The port code is offered under GPL version 3, with upstream permissions and terms retained for the respective projects. The original game, its recompiled executable and its assets remain separate from the source license. The [port source and build instructions](https://github.com/gangouskhan/GHWoR-PS5/tree/v1.0.0) accompany the player release. The player package contains native recompiled title code. It omits the original disc executable, game assets and song packs. Use your own discs. Keep installed data and saves private.
+
+Includes code from GHWoR: Ultimate Edition, Copyright (c) 2026 Gustavo Garcia and the GHWoR: Ultimate Edition contributors (see AUTHORS.md): https://github.com/ElGuslml/GHWoR-Ultimate-Edition
+
+Includes code from GXNova Launcher, Copyright (c) 2026 Gustavo Garcia and the GXNova Launcher contributors: https://github.com/ElGuslml/GXNovaLauncher
+
+Includes code from NativeXRenderer, Copyright (c) 2026 Gustavo Garcia and the NativeXRenderer contributors: https://github.com/ElGuslml/NativeXRenderer
+
+The executable uses [ReXGlue](https://github.com/ElGuslml/rexglue-sdk) and its [Prospero port](https://github.com/renan-marcel/rexglue-sdk-ps5), the [PS5 Payload SDK](https://github.com/ps5-payload-dev/sdk) and [platform library](https://github.com/mihawk-99/PS5_PayloadSDK), [Mesa RADV](https://github.com/mihawk-99/PS5_Mesa) and zlib. The PS5 port uses NativeXRenderer declarations for optional feature queries. The Xenos Vulkan driver handles rendering.
+
+The Vulkan upscaler uses [AMD FidelityFX Super Resolution 1](https://github.com/GPUOpen-Effects/FidelityFX-FSR), Copyright (c) 2021 Advanced Micro Devices, Inc. The build compiles the AMD headers supplied with NativeXRenderer. The player package includes the MIT license in `licenses/amd-fsr1/LICENSE.txt`.
+
+The CPU detection and 128-bit division routines come from [LLVM compiler-rt](https://github.com/llvm/llvm-project/tree/0d261d1ca552c95a8f007e061c787ac7132fbcbc/compiler-rt/lib/builtins). The port builds these unmodified sources for PS5 under Apache-2.0 WITH LLVM-exception. The player package includes the license in `licenses/compiler-rt/LICENSE.TXT`. The source package includes it in `third_party/compiler-rt/LICENSE.TXT`.
+
+See the included licenses and third-party notices. The upstream notices also cover some desktop dependencies absent from the PS5 build.
+
+The native startup code and clean-room runtime module are from [PS5 Native App Boilerplate](https://github.com/drakmor/ps5-native-app-boilerplate/tree/dd44bbdc75437332ed22e3ba95126733419ef25a), Copyright (C) 2026 BlackBearReloaded, licensed under GPL-3.0-or-later. The program builds the runtime from the same revision. See the [runtime source](https://github.com/drakmor/ps5-native-app-boilerplate/tree/dd44bbdc75437332ed22e3ba95126733419ef25a/tooling/native) and the included licenses.
+
+## Changes for the PS5 release
+
+PS5 port by [gangouskhan](https://github.com/gangouskhan/GHWoR-PS5), 26 December 2026. The [source patches](https://github.com/gangouskhan/GHWoR-PS5/tree/v1.0.0/patches) identify each changed file and the exact edits. They apply to staged copies. The original project retains its copyright notices.
+
+- GHWoR: Ultimate Edition 2.2.0 — `src/startup.cpp`, `src/ghwor_app.h`, `src/lighting_job.cpp`, `src/clonehero_songs.cpp`, `src/qb_script.cpp`, `src/clonehero_scores.cpp`, `src/player_choices.cpp`, `src/thread_waits.cpp` and `src/song_clock.cpp` provide the points of integration for console startup, portability, per-user progress and timing.
+- GXNova Launcher — `include/gh/iso.h` and `src/iso.cpp` adapt its ISO reader. The build patches staged copies of `audio_file.cpp`, `texts.cpp` and `gxnova_mode.h`. The [tracklist build script](https://github.com/gangouskhan/GHWoR-PS5/blob/v1.0.0/scripts/stage_tracks.py) adapts `song_import.cpp`, `gh_formats.cpp`, `qb_script.cpp` and `dlc_index.cpp` for the console.
+- The ReXGlue, Linux build and platform patches adapt module linking, filesystem and memory handling, graphics, clocks and thread startup. The PS5 app uses Xenos Vulkan, with a separate FSR 1 presentation pass.

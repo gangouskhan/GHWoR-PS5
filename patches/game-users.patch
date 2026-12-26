@@ -1,0 +1,125 @@
+--- a/src/ghwor_app.h
++++ b/src/ghwor_app.h
+@@ -20,7 +20,6 @@
+ #include "streamer.h"
+ #include "generated/default/ghwor_init.h"
+ 
+-#include "achievements_mirror.h"
+ #include "clonehero_online.h"
+ #include "clonehero_songs.h"
+ #include "keyboard.h"
+@@ -37,15 +36,15 @@
+ 
+ class GhworApp : public rex::app::TitleApp {
+  public:
+-  GhworApp() : TitleApp("ghwor", kPPCImageConfig) {}
++  explicit GhworApp(const gh::Profile& profile) : TitleApp("ghwor", kPPCImageConfig), profile_(profile) {}
+ 
+  protected:
+   rex::Result<void> OnConfigure(rex::SettingsRegistry& settings) override {
+     REX_TRY_VOID(rex::app::TitleApp::OnConfigure(settings));
+     REX_TRY_VOID(ghwor::RegisterSettings(settings));
+     REX_TRY_VOID(ghwor::SetDefaults(settings));
+-    ghwor::LoadLauncherOptions(settings, ghwor::OptionsPath());
+-    REX_TRY_VOID(gh::configure_ps5(settings));
++    REX_TRY_VOID(gh::configure_ps5(settings, profile_));
++    ghwor::LoadLauncherOptions(settings, profile_.options());
+     return rex::Ok();
+   }
+ 
+@@ -70,8 +69,10 @@
+     REXLOG_INFO("[startup] Game files: {}", game_root.string());
+     const std::filesystem::path user_root = ghwor::SettingValue<std::filesystem::path>("app.user_root", {});
+     REXLOG_INFO("[startup] User data: {}", user_root.string());
+-    // The launchers' profile: its saves, its name (src/startup.cpp).
+-    ghwor::ConfigureProfile(user_root);
++    // ReXGlue must see this launch's PS5 owner before it creates the title.
++    if (ghwor::SettingValue<std::filesystem::path>("kernel.profile_root", {}) != profile_.root) {
++      return rex::Err(rex::ErrorCategory::kIO, "PS5 save folder did not match the launch user");
++    }
+     if (!ghwor::CheckGameFiles(game_root)) {
+       // Quit without the SDK's own error box (CheckGameFiles showed one): LaunchTitle then loads nothing.
+       rex::app::RequestShutdown(1);
+@@ -82,7 +83,7 @@
+     // BACK in a song's pause opens the note highway's menu; what it changes goes into the launcher's options file
+     // (src/ingame_menu.cpp). The SDK's dialogs in this game's accent (the launcher's palette).
+     GetUI().GetStyle().dialog.accent = rex::ui::Color::FromRGB8(0xF26B3A);
+-    ghwor::ingame_menu::Register(GetUI(), ghwor::OptionsPath());
++    ghwor::ingame_menu::Register(GetUI(), profile_.options());
+     // The launcher's settings in the game: START + BACK held, F1, Options (src/settings_menu.cpp).
+     ghwor::settings_menu::Register(GetUI());
+     // The other players join at the bottom of the main menu (src/player_slots.cpp).
+@@ -118,31 +119,28 @@
+     return rex::app::TitleApp::CreateGameSource();
+   }
+ 
+-  // The title loaded (its achievement unlocks too), the guest not started: the profile's unlocks copied where
+-  // RecompLauncher looks for them, and again at each unlock (src/achievements_mirror.cpp).
++  // Only ReXGlue writes achievements. A desktop launcher mirror would be shared by all users.
+   rex::Result<void> OnTitleLaunch(rex::kernel::TitleRuntime& title) override {
+     REX_TRY_VOID(rex::app::TitleApp::OnTitleLaunch(title));
+-    ghwor::achievements_mirror::Watch(title);
+     ghwor::streamer::Start();  // the streamer mode's file emptied (src/streamer.cpp)
+     return rex::Ok();
+   }
+ 
+   // The game ended on its own (the SDK then asks whether to restart it or quit).
+   void OnTitleExit(rex::kernel::TitleExitReason reason) override {
+-    ghwor::achievements_mirror::Stop();
+     REXLOG_INFO("[ghwor] Title exited: {}", rex::kernel::GetTitleExitReasonName(reason));
+     rex::app::TitleApp::OnTitleExit(reason);
+   }
+ 
+   void OnShutdown() override {
+     clonehero_online::Stop();
+-    ghwor::achievements_mirror::Stop();
+     menu_bars_guard_ = {};
+     menu_bars_.reset();
+     rex::app::TitleApp::OnShutdown();
+   }
+ 
+  private:
++  const gh::Profile profile_;
+   std::unique_ptr<rex::ui::IDialog> menu_bars_;
+   rex::ScopeGuard menu_bars_guard_;
+ };
+--- a/src/clonehero_scores.cpp
++++ b/src/clonehero_scores.cpp
+@@ -18,7 +18,7 @@
+ //     missing tag gave it a null component (a crash reading guest address 2);
+ //   - every other set of a Clone Hero song's tags (the end of a song) has its fields added to the song's record and
+ //     scores.txt written again.
+-// <app.user_root>\clonehero\scores.txt: a block per song, "[<id>]" then "<field key>=<type>:<value>" (i int, f float
++// <kernel.profile_root>\clonehero\scores.txt: a block per song, "[<id>]" then "<field key>=<type>:<value>" (i int, f float
+ // bits, n name), field keys in hex.
+ // The blocks of songs no longer in the library are kept as they are, so a song taken out and put back keeps its scores.
+ 
+@@ -76,7 +76,7 @@
+ thread_local uint32_t t_own_set_frame = 0;
+ 
+ std::filesystem::path ScoresPath() {
+-  return ghwor::SettingValue<std::filesystem::path>("app.user_root", {}) / "clonehero" / "scores.txt";
++  return ghwor::SettingValue<std::filesystem::path>("kernel.profile_root", {}) / "clonehero" / "scores.txt";
+ }
+ 
+ void Read() {
+--- a/src/player_choices.cpp
++++ b/src/player_choices.cpp
+@@ -423,8 +423,6 @@
+ }
+ 
+ void Register() {
+-#if GHWOR_WITH_PROFILES
+-  const launcher::profiles::Store store = launcher::profiles::Load();
+   std::lock_guard lock(g_mutex);
+   // User 0's are its profile's, the one the game plays with (src/startup.cpp).
+   const std::filesystem::path own = SettingValue<std::filesystem::path>("kernel.profile_root", {});
+@@ -432,6 +430,8 @@
+     g_choices[0].file = FileIn(own);
+     Read(g_choices[0]);
+   }
++#if GHWOR_WITH_PROFILES
++  const launcher::profiles::Store store = launcher::profiles::Load();
+   for (const launcher::profiles::Profile& profile : store.profiles) {
+     std::error_code error;
+     if (!own.empty() && std::filesystem::equivalent(profile.folder, own, error)) {

@@ -1,0 +1,137 @@
+# Guitar Hero Warriors of Rock • Ultimate Edition 2.2.0 for PS5
+
+## PS5 homebrew v1.0.0
+
+**Launch from the PS5 home screen.** This folder contains a native application, a built-in guitar test and an ISO installer. It requires an existing homebrew environment that supports directory-style applications, such as ShadowMountPlus. The release contains no disc images, original game executable, installed assets or song packs.
+
+### Install or update
+
+For a clean app reinstall, close the game and remove only the old GHWoR folder at `/data/homebrew/PPSA98683/` after checking it contains no personal files. Keep `/data/ghwor/` with your ISOs, songs, settings and saves. This version reuses existing installed discs, tracklists and profiles.
+
+**Already have ISOs in `/data/ghwor/isos/`?** Leave them in place. Update only the `PPSA98683` application folder. If you put ISOs inside an earlier app folder, move them to `/data/ghwor/isos/` before replacing that app. If you have progress from RC3, launch first with the PS5 user who should keep it.
+
+1. Unzip the player ZIP on your computer. Its `data` folder mirrors the PS5's existing `/data/` folder. Copy `data/homebrew/PPSA98683` into `/data/homebrew/`. If that ID belongs to an unrelated app, keep it intact.
+2. Confirm that `/data/homebrew/PPSA98683/eboot.bin` is one level below `homebrew`. Keep `sce_sys` and `sce_module` beside it.
+3. For a new install, copy `data/ghwor` into `/data/`. The empty file `UPLOAD ISOS HERE` keeps the `isos` folder visible during file-only transfers. The app also creates missing folders at startup.
+4. Place your own uncompressed Xbox 360 **Warriors of Rock** ISO in `/data/ghwor/isos/`. Keep a backup. You can close your file manager after transferring the files. The game reads them directly.
+5. Refresh the homebrew app list and launch **Guitar Hero: Warriors of Rock - Ultimate Edition** from its tile. Disc Setup checks the discs, installs the base game, imports supported tracklists and starts the game offline. Keep the console on until setup finishes. Check the songs in Quickplay+ before archiving the ISOs.
+
+```text
+/data/homebrew/PPSA98683/
+    eboot.bin
+    sce_sys/
+        param.json
+        icon0.png
+    sce_module/
+        libc.prx
+
+/data/ghwor/
+    isos/
+        UPLOAD ISOS HERE
+        Warriors of Rock.iso     supplied by you
+        World Tour.iso           optional
+```
+
+To check the app before transferring a large ISO, launch with an empty `isos` directory. You should see Disc Setup followed by **Warriors of Rock required**. This screen stays open. After a file transfer finishes, press **Cross** to retry or **Triangle** to open Fret Test. Use **Close Game** from the PS5 menu to quit. Leave files untouched while scanning or installing.
+
+### Song imports
+
+**One base game, six optional tracklists.** You need the Xbox 360 version of **Guitar Hero: Warriors of Rock**. Put any of these Xbox 360 ISOs in `/data/ghwor/isos/` alongside it, or add them later with the app closed. Launch the tile and let Disc Setup finish. The app installs the base game first, then imports supported songs into the shared library.
+
+| Optional Xbox 360 disc | Tracklist entries |
+| --- | ---: |
+| Guitar Hero World Tour | 86 |
+| Guitar Hero: Metallica | 49 |
+| Guitar Hero Smash Hits | 48 |
+| Guitar Hero: Van Halen | 47 |
+| Guitar Hero 5 | 85 |
+| Band Hero | 65 |
+
+Find the imports in **Quickplay+**. Look for a song from the disc in the song list. The game merges duplicate song IDs, so the number of new entries can be lower than the table total. Imports add songs, not separate playable games, Quest chapters, characters, venues or instruments. The PS5 importer uses the discs directly and omits separate desktop export-pack corrections.
+
+**Guitar Hero II, Guitar Hero III: Legends of Rock and Guitar Hero: Aerosmith** supply no songs or characters in this port. Disc Setup quietly skips them. If you already uploaded them, you can remove those copies from the PS5 with the app closed.
+
+**Freeing space after installation** — First launch the base game and check each imported tracklist in Quickplay+. Close the game, then remove only the verified ISO copies from `/data/ghwor/isos/` if you want the space back. Keep your original backups for reinstallation. Leave `assets/` and `userdata/` intact. The installer never deletes an ISO.
+
+### DualSense controls
+
+Choose **Guitar** or **Bass** in the lobby. The DualSense uses the Guitar Hero III controller layout during a song. **Pressing a fret plays the note automatically.** Press the buttons together for a chord, hold them for a sustain, and release and press again for repeated notes.
+
+| In a song | DualSense |
+| --- | --- |
+| 🟢 Green | **L2** |
+| 🔴 Red | **L1** |
+| 🟡 Yellow | **R1** |
+| 🔵 Blue | **R2** |
+| 🟠 Orange | **Cross (×)** |
+| Open bass note | **Circle (○)** |
+| Star Power | Any D-pad direction or click the touchpad |
+| Whammy | Move either analog stick during a sustain |
+| Pause / resume | Options |
+
+**Menu prompts use Xbox buttons.** Use the D-pad to navigate. A means Cross (confirm), B means Circle (back), X means Square, and Y means Triangle. Start means Options and Back means a touchpad click. Once a song starts, Cross plays **orange**.
+
+A physical guitar uses its own fret buttons and strum bar. Use the whammy bar for sustains, tilt the neck or press Share / Create for Star Power, and press Options to pause.
+
+### Supported guitars
+
+Use a **PlayStation** model in PS5 mode. Attach the USB receiver or a supported wired data cable before launch. PS4 mode is also recognized for the devices below.
+
+| Guitar | Connection | Recognized PS5 USB IDs |
+| --- | --- | --- |
+| PDP / Turtle Beach RIFFMASTER | USB receiver | `0e6f:0249` |
+| CRKD Gibson SG | Wired / USB receiver | `3651:1600` / `3651:5600` |
+| CRKD Gibson SG 2026 | Wired / USB receiver | `3651:8600` / `3651:8610` |
+| RedOctane Games Gibson Kramer | USB | `3958:5600` |
+
+**Gibson SG 20th Anniversary** — Check the PlayStation version against the SG IDs above. The port recognizes both generations of SG reports. The anniversary edition still needs a physical test.
+
+**Testing status** — DualSense gameplay has been tested on PS5. Guitar support is experimental. The USB decoder has been tested with sample reports, and live guitar pairing, input timing and compatibility still need confirmation. The PS4 Mad Catz Stratocaster and PDP Jaguar have report decoders only. This build cannot pair Bluetooth guitars. Xbox and six-fret guitars are unsupported.
+
+**Test before installing a disc.** Hold **Triangle** on your DualSense during the opening screen for Fret Test. Look for `RECEIVING` and try every fret, the strum bar, whammy and tilt. Hold Options for two seconds to return. See [Fret Test](diagnostic.md), [guitar IDs and mappings](guitars.md) and [USB troubleshooting](usb.md).
+
+### Graphics and smooth scrolling
+
+**Start with Rhythm.** Hold **Options** on your DualSense when your profile appears after Disc Setup. Use the **D-pad** to select a mode. Press **Cross** to save and play or **Circle** to keep your previous choice. The app starts automatically if you leave the pad alone. Your choice is saved in `graphics.txt` inside your user profile.
+
+| Mode | Output from 720p | Notes and HUD | Stage and band |
+| --- | --- | --- | --- |
+| **Rhythm** (default) | 1440p using FSR 1 at 2× | 60 FPS | 30 FPS |
+| Stage 60 | 1440p using FSR 1 at 2× | 60 FPS | 60 FPS |
+| Performance | 1080p using FSR 1 at 1.5× | 60 FPS | 30 FPS |
+| Original | 1080p using bilinear scaling | 60 FPS | 30 FPS |
+
+These are targets. Stage 60 draws the whole scene more often and can be more demanding. All FSR modes default to disabling grain, motion blur and ambient occlusion. Original restores the old image settings. The PS5 can scale the output again to suit your TV. If the driver cannot open a 1440p surface or swapchain, the game retries at 1080p. If the FSR setup fails it uses bilinear scaling.
+
+To compare performance, play the same song twice in Quickplay+ with the same venue and difficulty. Keep `userdata/cache/` in place. A new effect can still cause a brief hitch on its first appearance. If scrolling is uneven in Rhythm, try Performance next.
+
+### Saves for each PS5 user
+
+Launch from the tile with your own PS5 user. After Disc Setup, the game displays who will own the session. The launch user keeps the progress, scores, in-game achievements and player settings. Other local players join as guests. To switch save owners, close the game completely, switch PS5 users and start the game again. Changing controllers or resuming an open session keeps the original owner.
+
+Each user gets a folder under `/data/ghwor/userdata/profiles/`. Its name is the eight-digit hexadecimal local PS5 user ID, so changing a display name keeps the same saves. If the app cannot identify the launch user, it reports an error before starting gameplay. The song library, game files and caches are shared.
+
+**Moving from RC3** — When **Existing save found** appears, hold **Square** for one second on the launch user's DualSense to copy the shared save into that user's new profile. Wait eight seconds to start fresh and leave the import available to another new profile. The prompt appears only when creating a profile and stops after the first successful import. The copy includes the default RC3 user's settings, save headers and achievements. Original files stay in place.
+
+**Backups** — Close the game and copy the entire user ID folder, including hidden files. The full path is recorded in `/data/ghwor/logs/boot.log`. Restore it under the same user ID with the game closed. These are local homebrew saves. PS5 Settings, PS Plus cloud storage and the desktop launcher's automatic backup manager do not manage them.
+
+### Storage and troubleshooting
+
+- Allow about 6 GiB beyond the original ISO for the base install and more for additional tracklists. The app needs direct read and write access to `/data/ghwor/`. It has no alternate storage location or file manager connection.
+- Under `/data/ghwor/`, the base game goes in `assets/`, imported tracklists in `userdata/0000000000000000/`, shader caches in `userdata/cache/` and temporary installs in `.install/`. The top-level `ghwor.toml` holds common defaults. Each player's `ghwor_options.toml` and `ghwor.toml` live in their profile folder.
+- If the tile never appears, check folder nesting and refresh the homebrew app list. Do not launch the individual `eboot.bin` file.
+- If the disc is rejected, the required Xbox 360 base executable is 10,006,528 bytes with CRC32 `62201F03` and media ID `664C4807`. Setup checks the version automatically.
+- Check `/data/ghwor/logs/boot.log` after launch. If it is missing, look for `[GHWoR]` in klog. The first three messages should show `v1.0.0 native app entry`, `v1.0.0 CPU initialization complete` and `v1.0.0 native main reached` in that order. The boot log records the data folder check, the ISO count and each disc checked. Look for `Filesystem detail` if a file operation fails. See the [display notes](video.md). A failed optional import leaves the base game available.
+- If the game stops after profile loading, check the newest `/data/ghwor/logs/ghwor_*.log`. The line `PS5 guest memory: registered all views in the reserved range` confirms the address lookup and view registration succeeded. Look for `PS5 Vulkan pipeline workers started` to check graphics startup. A failed thread request now records its error number and requested stack size. Keep the installation and saves in place.
+
+- If a song plays while the screen stays on loading, check the newest game log for `[song sync]`, `[PS5 chart]` and `[CRASH]`. The `PS5 clock resolution` line in `boot.log` gives the console clock values. The usual tick ratio is 1/20. A recovered note means an old note left the buffer before the player update. The game resumes at the earliest note still available.
+
+- For graphics, check the latest `ghwor_*.log` for `[PS5 pacing]` and `[PS5 FSR1]`. After a song, `[frames]` counts late game frames. `[PS5 frames]` measures intervals between pictures queued to Vulkan and reports shader work. These figures cannot measure the TV's scanout or input latency.
+
+### Credits
+
+Based on GHWoR: Ultimate Edition 2.2.0 by Gustavo Garcia (ElGuslml) and the GHWoR contributors. GXNova Launcher provides the song conversion and indexing. See the included AUTHORS.md, NOTICES.md, LICENSE, ADDITIONAL-TERMS.md and THIRD_PARTY_NOTICES.md for the original credits and licenses.
+
+PS5 port and source code — https://github.com/gangouskhan/GHWoR-PS5
+
+Original recompilation — https://github.com/ElGuslml/GHWoR-Ultimate-Edition

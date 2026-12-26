@@ -1,0 +1,132 @@
+diff --git a/src/thread_waits.cpp b/src/thread_waits.cpp
+--- a/src/thread_waits.cpp
++++ b/src/thread_waits.cpp
+@@ -55,12 +55,7 @@
+ #include <atomic>
+ #include <chrono>
+ #include <cstring>
+-
+-#ifndef NOMINMAX
+-#define NOMINMAX
+-#endif
+-#include <windows.h>
+-
++#include <memory>
+ 
+ namespace {
+ 
+@@ -123,7 +118,6 @@
+ thread_local WaitState t_job_wait;
+ thread_local WaitState t_frame_wait;
+ thread_local WaitState t_render_wait;
+-thread_local WaitState t_vblank_wait;
+ thread_local WaitState t_gpu_wait;
+ 
+ // The job queue's event: sub_825FF208 loads its handle with lwz r3,-7012(r29), r29 = 0x82A80000.
+@@ -133,22 +127,16 @@
+ constexpr auto kJobEventTimeout = 1ms;
+ 
+ struct JobWait {
+-  HANDLE timer = nullptr;  // high resolution: a plain wait's timeout has the system timer's 15.6 ms steps
+-  int immediate = 0;       // waits the event ended at once in a row
+-  ~JobWait() {
+-    if (timer) {
+-      CloseHandle(timer);
+-    }
+-  }
++  int immediate = 0;  // waits the guest event ended at once in a row
+ };
+ thread_local JobWait t_job_event;
+ 
+ // The workers' wake-up when ghwor_job_wake_one is on: auto-reset, so each job queued releases one waiting worker, and a
+ // job queued while none is waiting yet (between its check of the queue and its wait) leaves it set for the next one to
+ // wait, where the game's pulse was lost then.
+-HANDLE JobWakeEvent() {
+-  static const HANDLE event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+-  return event;
++rex::platform::Event* JobWakeEvent() {
++  static const auto event = rex::platform::Event::CreateAutoResetEvent(false);
++  return event.get();
+ }
+ 
+ // Blocks until the game pulses the job event or kJobEventTimeout passes. False if it cannot (the caller sleeps a
+@@ -169,29 +157,18 @@
+   if (!wait) {
+     return false;
+   }
+-  if (!state.timer) {
+-    state.timer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+-    if (!state.timer) {
+-      return false;
+-    }
+-  }
+-  LARGE_INTEGER due;
+-  due.QuadPart = -std::chrono::duration_cast<std::chrono::nanoseconds>(kJobEventTimeout).count() / 100;
+-  if (!SetWaitableTimerEx(state.timer, &due, 0, nullptr, nullptr, nullptr, 0)) {
+-    return false;
+-  }
+-  // The game's event still ends the wait: its own pulse with ghwor_job_wake_one off, and its NtSetEvent when the job
+-  // system shuts down.
+-  HANDLE handles[3] = {static_cast<HANDLE>(wait->GetNativeHandle()), state.timer, JobWakeEvent()};
+-  const DWORD count = handles[2] ? 3 : 2;
++  // Keep the guest event first so shutdown and the original manual-reset pulse
++  // are both observed. POSIX ReXGlue can time WaitAny directly.
++  rex::platform::WaitHandle* handles[] = {wait, JobWakeEvent()};
+   const Clock::time_point start = Clock::now();
+-  const DWORD result = WaitForMultipleObjects(count, handles, FALSE, INFINITE);
+-  if (result == WAIT_OBJECT_0 && Clock::now() - start < 5us) {
++  const auto [result, index] = rex::platform::WaitAny(handles, handles[1] ? 2 : 1, false, kJobEventTimeout);
++  if (result == rex::platform::WaitResult::kSuccess && index == 0 && Clock::now() - start < 5us) {
+     ++state.immediate;
+   } else {
+     state.immediate = 0;
+   }
+-  return result >= WAIT_OBJECT_0 && result < WAIT_OBJECT_0 + count;
++  // The timeout already waited a full slice. Only failures need a fallback sleep.
++  return result == rex::platform::WaitResult::kSuccess || result == rex::platform::WaitResult::kTimeout;
+ }
+ 
+ // A vertical blank counter's last advance seen while the render thread was checking it closely, the anchor of
+@@ -210,12 +187,18 @@
+ // Set by the game's callbacks right after they advance the counters: 0 the swap counter (0x8298C1F0, sub_8239FB98),
+ // 1 the vertical blank counter (0x8298C1E0, sub_8239FB20). Auto-reset: a waiter that finds one set from an earlier
+ // advance checks its counter again and blocks again.
+-HANDLE g_counter_event[2] = {CreateEventW(nullptr, FALSE, FALSE, nullptr), CreateEventW(nullptr, FALSE, FALSE, nullptr)};
+-std::atomic<bool> g_counter_signaled[2];
++rex::platform::Event* CounterEvent(int index) {
++  static const std::unique_ptr<rex::platform::Event> events[2] = {
++      rex::platform::Event::CreateAutoResetEvent(false), rex::platform::Event::CreateAutoResetEvent(false)};
++  return events[index].get();
++}
++std::atomic<bool> g_counter_signaled[2]{};
+ 
+ void SignalCounter(int index) {
+-  g_counter_signaled[index].store(true, std::memory_order_relaxed);
+-  SetEvent(g_counter_event[index]);
++  if (auto* event = CounterEvent(index)) {
++    event->Set();
++    g_counter_signaled[index].store(true, std::memory_order_release);
++  }
+ }
+ 
+ // How long before the expected advance the long sleep ends, for the vblank thread's millisecond and the sleep's
+@@ -257,8 +240,8 @@
+   }
+   // Once the callback's hook has signaled the counter: until its next advance (a few milliseconds at most; the timeout
+   // only in case an advance came some other way).
+-  if (Smart() && g_counter_event[index] && g_counter_signaled[index].load(std::memory_order_relaxed)) {
+-    WaitForSingleObject(g_counter_event[index], 4);
++  if (Smart() && g_counter_signaled[index].load(std::memory_order_acquire) &&
++      rex::platform::Wait(CounterEvent(index), false, 4ms) != rex::platform::WaitResult::kFailed) {
+     state.checked = state.wait.last = Clock::now();
+     return;
+   }
+@@ -301,7 +284,7 @@
+   if (!Smart() || !ghwor::GetSettings().job_wake_one.Get() || !JobWakeEvent()) {
+     return false;
+   }
+-  SetEvent(JobWakeEvent());
++  JobWakeEvent()->Set();
+   return true;
+ }
+ 

@@ -1,0 +1,111 @@
+#include "gh/guitar.h"
+
+namespace gh {
+namespace {
+
+// Report sources and model-specific notes are in docs/guitars.md.
+enum class Format { PS4, PS4Bluetooth, PS5 };
+enum class P1 { None, R3, Touchpad };
+
+struct Device {
+  uint16_t vid, pid;
+  Format format;
+  P1 p1;
+  const char* name;
+};
+
+constexpr Device kDevices[] = {
+    {0x0e6f, 0x0249, Format::PS5, P1::R3, "RIFFMASTER PS5"},
+    {0x0e6f, 0x024a, Format::PS4, P1::R3, "RIFFMASTER PS4"},
+    {0x3651, 0x1600, Format::PS5, P1::Touchpad, "CRKD SG PS5"},
+    {0x3651, 0x5600, Format::PS5, P1::Touchpad, "CRKD SG PS5 dongle"},
+    {0x3651, 0x1500, Format::PS4, P1::Touchpad, "CRKD SG PS4"},
+    {0x3651, 0x5500, Format::PS4, P1::Touchpad, "CRKD SG PS4 dongle"},
+    {0x3651, 0x8600, Format::PS5, P1::Touchpad, "CRKD SG 2026 PS5"},
+    {0x3651, 0x8610, Format::PS5, P1::Touchpad, "CRKD SG 2026 PS5 dongle"},
+    {0x3651, 0x8500, Format::PS4, P1::Touchpad, "CRKD SG 2026 PS4"},
+    {0x3651, 0x8510, Format::PS4, P1::Touchpad, "CRKD SG 2026 PS4 dongle"},
+    {0x3958, 0x5600, Format::PS5, P1::Touchpad, "Kramer PS5"},
+    {0x3958, 0x5500, Format::PS4, P1::Touchpad, "Kramer PS4"},
+    {0x0738, 0x8261, Format::PS4Bluetooth, P1::None, "Mad Catz Stratocaster PS4"},
+    {0x0e6f, 0x0173, Format::PS4Bluetooth, P1::None, "PDP Jaguar PS4"},
+};
+
+const Device* find_device(uint16_t vid, uint16_t pid) noexcept {
+  for (const auto& device : kDevices) {
+    if (vid == device.vid && pid == device.pid) return &device;
+  }
+  return nullptr;
+}
+
+}  // namespace
+
+const char* guitar_name(uint16_t vid, uint16_t pid) noexcept {
+  const Device* device = find_device(vid, pid);
+  return device ? device->name : nullptr;
+}
+
+bool is_ps5_guitar(uint16_t vid, uint16_t pid) noexcept {
+  const Device* device = find_device(vid, pid);
+  return device && device->format == Format::PS5;
+}
+
+bool decode_guitar(uint16_t vid, uint16_t pid, const uint8_t* report,
+                   size_t length, GuitarState& out) noexcept {
+  out = {};
+  const Device* device = find_device(vid, pid);
+  if (!device || !report) return false;
+  // A Bluetooth report can also arrive normalized to the 64-byte layout.
+  if (length != 64 && !(device->format == Format::PS4Bluetooth && length == 78)) return false;
+  if (report[0] != 0x01) return false;
+
+  const bool ps5 = device->format == Format::PS5;
+  const unsigned buttons = ps5 ? 8 : 5;
+  const unsigned axes = ps5 ? 41 : 44;
+  // The hat enumerates eight directions clockwise from up. Values outside
+  // 0..7 include both PS4 and PS5 neutral codes (8 and 15).
+  const unsigned hat = report[buttons] & 0x0f;
+  out.up = hat <= 1 || hat == 7;
+  out.right = hat >= 1 && hat <= 3;
+  out.down = hat >= 3 && hat <= 5;
+  out.left = hat >= 5 && hat <= 7;
+
+  const uint8_t menu = report[buttons + 1];
+  out.start = (menu & 0x20) != 0;
+  out.back = (menu & 0x10) != 0;
+  out.p1 = (device->p1 == P1::R3 && (menu & 0x80)) ||
+           (device->p1 == P1::Touchpad && (report[buttons + 2] & 0x02));
+  out.whammy = report[axes];
+  out.tilt = report[axes + 1];
+  // The duplicate face-button flags cannot distinguish chords across both
+  // banks. L3 also doubles as the RIFFMASTER stick click.
+  out.frets = report[axes + 2] & 0x1f;
+  out.solo_frets = report[axes + 3] & 0x1f;
+  return true;
+}
+
+GuitarPad to_xinput(const GuitarState& state) noexcept {
+  GuitarPad pad;
+  // rex/hid/pad.h button bits. GHWoR reads both banks as five strummed frets.
+  constexpr uint16_t kFretButtons[] = {0x1000, 0x2000, 0x8000, 0x4000, 0x0100};  // A B Y X LB
+  const uint8_t held = state.frets | state.solo_frets;
+  for (unsigned i = 0; i < 5; ++i) {
+    if (held & (1u << i)) pad.buttons |= kFretButtons[i];
+  }
+  if (state.up) pad.buttons |= 0x01;
+  if (state.down) pad.buttons |= 0x02;
+  if (state.left) pad.buttons |= 0x04;
+  if (state.right) pad.buttons |= 0x08;
+  if (state.start) pad.buttons |= 0x10;
+  if (state.back || state.p1) pad.buttons |= 0x20;
+  pad.thumb_rx = static_cast<int16_t>(state.whammy * 257 - 32768);
+
+  // Match ReXGlue's CalibratedTilt with kPsDongleTilt. Reach full travel
+  // at 80% of 0xd0, round to the nearest positive axis value and saturate.
+  constexpr int scale = 0xd0 * 4;
+  const int tilt = (state.tilt * 5 * 32767 + scale / 2) / scale;
+  pad.thumb_ry = static_cast<int16_t>(tilt > 32767 ? 32767 : tilt);
+  return pad;
+}
+
+}  // namespace gh

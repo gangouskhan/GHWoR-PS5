@@ -1,0 +1,385 @@
+diff --git a/src/gpu/xenos/vulkan/pipeline_cache.cpp b/src/gpu/xenos/vulkan/pipeline_cache.cpp
+--- a/src/gpu/xenos/vulkan/pipeline_cache.cpp
++++ b/src/gpu/xenos/vulkan/pipeline_cache.cpp
+@@ -54,6 +54,10 @@
+ #include <rex/math.h>
+ #include <rex/types.h>
+ #include "gpu/xenos/host/vulkan/vulkan_objects.h"
++
++#if REX_PLATFORM_PROSPERO
++#include "gh/render.h"
++#endif
+ 
+ namespace rex::gpu::vulkan {
+ 
+@@ -927,6 +931,14 @@
+     return pipeline_out != VK_NULL_HANDLE && pipeline_layout_out != nullptr;
+   }
+ 
++#if REX_PLATFORM_PROSPERO
++  // A placeholder costs a separate pipeline and suppresses the entire present.
++  // During a song compile only the actual pipeline on its first use. Keep the
++  // asynchronous workers for menu transitions and for building the disk cache.
++  const bool live = gh::render::stats.during_play();
++  const auto start_us = live ? gh::render::micros() : 0;
++  if (live) use_async = false;
++#endif
+   auto& pipeline = *pipelines_.emplace(description, Pipeline()).first;
+   PipelineCreationArguments creation_arguments_real;
+   if (!TryGetPipelineCreationArgumentsForDescription(description, &pipeline,
+@@ -959,6 +971,9 @@
+     pipelines_.erase(description);
+     return false;
+   }
++#if REX_PLATFORM_PROSPERO
++  if (live) gh::render::stats.compiled(start_us, gh::render::micros());
++#endif
+   if (!queued_async_creation) {
+     pipeline.second.is_placeholder.store(false, std::memory_order_release);
+   }
+diff --git a/src/gpu/xenos/vulkan/command_processor.cpp b/src/gpu/xenos/vulkan/command_processor.cpp
+--- a/src/gpu/xenos/vulkan/command_processor.cpp
++++ b/src/gpu/xenos/vulkan/command_processor.cpp
+@@ -52,6 +52,10 @@
+ #include "gpu/xenos/host/vulkan/vulkan_objects.h"
+ 
+ static_assert(GLSLANG_VERSION_MAJOR == 11);
++
++#if REX_PLATFORM_PROSPERO
++#include "gh/render.h"
++#endif
+ 
+ namespace rex::gpu::vulkan {
+ 
+@@ -2159,6 +2163,9 @@
+       GetVulkanSettings().async_skip_incomplete_frames.Get() &&
+       frame_used_async_placeholder_pipeline_;
+   if (skip_present_due_async_placeholder) {
++#if REX_PLATFORM_PROSPERO
++    gh::render::stats.skip();
++#endif
+     static bool skipped_incomplete_frame_logged = false;
+     if (!skipped_incomplete_frame_logged) {
+       skipped_incomplete_frame_logged = true;
+diff --git a/src/gpu/xenos/host/vulkan/vulkan_display_surface.cpp b/src/gpu/xenos/host/vulkan/vulkan_display_surface.cpp
+--- a/src/gpu/xenos/host/vulkan/vulkan_display_surface.cpp
++++ b/src/gpu/xenos/host/vulkan/vulkan_display_surface.cpp
+@@ -23,6 +23,10 @@
+ #include <vector>
+ 
+ #include <rex/logging/log_category.h>
++
++#if REX_PLATFORM_PROSPERO
++#include "gh/render.h"
++#endif
+ 
+ namespace rex::gpu::vulkan {
+ 
+@@ -154,6 +158,10 @@
+                     static_cast<int>(result));
+         return result;
+       }
++#if REX_PLATFORM_PROSPERO
++      gh::render::refresh_millihz.store(mode_it->parameters.refreshRate);
++      REXGPU_INFO("[PS5 pacing] Vulkan display mode {} mHz", mode_it->parameters.refreshRate);
++#endif
+       REXGPU_INFO("VK_KHR_display: showing {}x{} on display '{}', plane {}", width, height,
+                   display.displayName ? display.displayName : "?", plane_index);
+       return VK_SUCCESS;
+diff --git a/src/gpu/xenos/display_vblank.cpp b/src/gpu/xenos/display_vblank.cpp
+--- a/src/gpu/xenos/display_vblank.cpp
++++ b/src/gpu/xenos/display_vblank.cpp
+@@ -282,14 +282,36 @@
+ 
+ #else  // REX_PLATFORM_WIN32
+ 
++#if REX_PLATFORM_PROSPERO
++#include "gh/render.h"
++#include <rex/logging/log_category.h>
++#endif
++
+ namespace rex::gpu {
+ 
++#if REX_PLATFORM_PROSPERO
++// VideoOut advertises its nominal timing in millihertz. Keep the existing
++// timer and song time base, but do not run a 60.000 Hz timer against 59.940.
++struct DisplayVblank::Impl { f64 timer_hz = 0; };
++
++DisplayVblank::DisplayVblank() : impl_(std::make_unique<Impl>()) {}
++DisplayVblank::~DisplayVblank() = default;
++
++void DisplayVblank::Update(f64 guest_hz, void*) {
++  const f64 rate = gh::render::match_rate(guest_hz, gh::render::refresh_millihz.load());
++  if (rate != impl_->timer_hz) {
++    REXGPU_INFO("[PS5 pacing] guest target {:.3f} Hz, timer {:.3f} Hz", guest_hz, rate ? rate : guest_hz);
++    impl_->timer_hz = rate;
++  }
++}
++#else
+ struct DisplayVblank::Impl {};
+ 
+ DisplayVblank::DisplayVblank() = default;
+ DisplayVblank::~DisplayVblank() = default;
+ 
+ void DisplayVblank::Update(f64, void*) {}
++#endif
+ 
+ u32 DisplayVblank::GetDivisor() const {
+   return 0;
+@@ -300,7 +322,11 @@
+ }
+ 
+ f64 DisplayVblank::GetTimerHz() const {
++#if REX_PLATFORM_PROSPERO
++  return impl_->timer_hz;
++#else
+   return 0.0;
++#endif
+ }
+ 
+ u64 DisplayVblank::Wait(std::chrono::nanoseconds) {
+diff --git a/src/ui/prospero/prospero_ui_driver.cpp b/src/ui/prospero/prospero_ui_driver.cpp
+--- a/src/ui/prospero/prospero_ui_driver.cpp
++++ b/src/ui/prospero/prospero_ui_driver.cpp
+@@ -11,6 +11,7 @@
+ 
+ #include "ui/prospero/prospero_ui_driver.h"
+ 
++#include "gh/render.h"
+ #include <array>
+ #include <chrono>
+ #include <format>
+@@ -25,10 +26,9 @@
+ 
+ namespace {
+ 
+-// The PS5 video output runs at 1080p for the title. The display mode must match it, and the
+-// graphics driver fails the surface when no 1920x1080 mode exists.
+-constexpr u32 kDisplayWidth = 1920;
+-constexpr u32 kDisplayHeight = 1080;
++// The user chooses the VideoOut size before the title creates its UI driver.
++u32 DisplayWidth() { return gh::render::selected().width; }
++u32 DisplayHeight() { return gh::render::selected().height; }
+ constexpr f32 kRefreshRate = 60.0f;
+ 
+ std::unique_ptr<IDriver> CreateDriver() {
+@@ -63,9 +63,9 @@
+   if (window_open_) {
+     return Err(ErrorCategory::kRuntime, "the display is already open");
+   }
+-  if (config.width != kDisplayWidth || config.height != kDisplayHeight) {
++  if (config.width != DisplayWidth() || config.height != DisplayHeight()) {
+     REXUI_INFO("PS5 display: the title asked for {}x{}, the display is {}x{}", config.width,
+-               config.height, kDisplayWidth, kDisplayHeight);
++               config.height, DisplayWidth(), DisplayHeight());
+   }
+   window_open_ = true;
+   quit_requested_ = false;
+@@ -108,7 +108,7 @@
+ }
+ 
+ ui::WindowSize ProsperoUIDriver::GetWindowSize() const {
+-  return ui::WindowSize{kDisplayWidth, kDisplayHeight};
++  return ui::WindowSize{DisplayWidth(), DisplayHeight()};
+ }
+ 
+ bool ProsperoUIDriver::HasFocus() const {
+@@ -161,8 +161,8 @@
+   ui::Monitor monitor;
+   monitor.index = 0;
+   monitor.name = "PS5 display";
+-  monitor.width = kDisplayWidth;
+-  monitor.height = kDisplayHeight;
++  monitor.width = DisplayWidth();
++  monitor.height = DisplayHeight();
+   monitor.refresh_rate = kRefreshRate;
+   monitor.content_scale = 1.0f;
+   return {monitor};
+diff --git a/src/gpu/xenos/host/vulkan/vulkan_presenter.h b/src/gpu/xenos/host/vulkan/vulkan_presenter.h
+--- a/src/gpu/xenos/host/vulkan/vulkan_presenter.h
++++ b/src/gpu/xenos/host/vulkan/vulkan_presenter.h
+@@ -28,6 +28,9 @@
+ #include "gpu/xenos/host/vulkan/vulkan_instance.h"
+ #include "gpu/xenos/host/vulkan/vulkan_submission_tracker.h"
+ #include "gpu/xenos/host/vulkan/ui_sampler.h"
++#if REX_PLATFORM_PROSPERO
++#include "gh/fsr_pass.h"
++#endif
+ 
+ namespace rex {
+ namespace gpu {
+@@ -411,7 +414,11 @@
+   bool InitializeSurfaceIndependent();
+ 
+   [[nodiscard]] VkPipeline CreateGuestOutputPaintPipeline(GuestOutputPaintEffect effect,
+-                                                          VkRenderPass render_pass);
++                                                          VkRenderPass render_pass,
++                                                          VkShaderModule fragment = VK_NULL_HANDLE);
++#if REX_PLATFORM_PROSPERO
++  gh::fsr::Pass fsr_;
++#endif
+ 
+   const VulkanSettings& settings_;
+   const VulkanDevice* vulkan_device_;
+diff --git a/src/gpu/xenos/host/vulkan/vulkan_presenter.cpp b/src/gpu/xenos/host/vulkan/vulkan_presenter.cpp
+--- a/src/gpu/xenos/host/vulkan/vulkan_presenter.cpp
++++ b/src/gpu/xenos/host/vulkan/vulkan_presenter.cpp
+@@ -36,6 +36,9 @@
+ 
+ #include "gpu/xenos/host/present_policy.h"
+ #include "gpu/xenos/host/vulkan/vulkan_display_surface.h"
++#if REX_PLATFORM_PROSPERO
++#include "gh/render.h"
++#endif
+ 
+ namespace rex {
+ namespace gpu {
+@@ -111,6 +114,9 @@
+   const VulkanDevice::Functions& dfn = vulkan_device_->GetFunctions();
+   const VkDevice device = vulkan_device_->GetDevice();
+ 
++#if REX_PLATFORM_PROSPERO
++  fsr_.destroy(dfn, device);
++#endif
+   if (paint_context_.swapchain_render_pass != VK_NULL_HANDLE) {
+     dfn.vkDestroyRenderPass(device, paint_context_.swapchain_render_pass, nullptr);
+   }
+@@ -354,7 +360,22 @@
+                    "VulkanPresenter: Tried to create a Vulkan surface for an "
+                    "unknown ReXGlue surface type");
+     }
++#if REX_PLATFORM_PROSPERO
++    // VideoOut uses a fixed extent per surface. Retry only the larger mode,
++    // leaving the player's saved selection in place for the next launch.
++    const bool can_retry = surface_type == gpu::Surface::kTypeIndexDisplayKHR &&
++                           new_surface_width == 2560 && new_surface_height == 1440;
++    auto retry_1080p = [&] {
++      REXUI_WARN("[PS5 display] 1440p unavailable. Retrying at 1080p");
++      paint_context_.vulkan_surface = VK_NULL_HANDLE;
++      return ConnectOrReconnectPaintingToSurfaceFromUIThread(
++          new_surface, 1920, 1080, was_paintable, is_vsync_implicit_out);
++    };
++#endif
+     if (vulkan_surface_create_result != VK_SUCCESS) {
++#if REX_PLATFORM_PROSPERO
++      if (can_retry) return retry_1080p();
++#endif
+       REXUI_FAIL(SurfacePaintConnectResult::kFailure,
+                  "VulkanPresenter: Failed to create a Vulkan surface");
+     }
+@@ -367,11 +388,19 @@
+     if (paint_context_.swapchain == VK_NULL_HANDLE) {
+       ifn.vkDestroySurfaceKHR(instance, paint_context_.vulkan_surface, nullptr);
+       paint_context_.vulkan_surface = VK_NULL_HANDLE;
++#if REX_PLATFORM_PROSPERO
++      if (can_retry) return retry_1080p();
++#endif
+       return surface_unusable ? SurfacePaintConnectResult::kFailureSurfaceUnusable
+                               : SurfacePaintConnectResult::kFailure;
+     }
+   }
+ 
++#if REX_PLATFORM_PROSPERO
++  // The previous swapchain has retired and its submissions have completed.
++  if (fsr_.sharpen && !fsr_.compatible(paint_context_.swapchain_extent, new_swapchain_format))
++    fsr_.destroy(dfn, device);
++#endif
+   // On failure from here, call paint_context_.DestroySwapchainAndVulkanSurface before returning.
+   if (paint_context_.swapchain_render_pass_format != new_swapchain_format) {
+     objects::DestroyAndNullHandle(dfn.vkDestroyRenderPass, device,
+@@ -1196,6 +1225,41 @@
+         }
+         i32 effect_rect_x = guest_output_flow.output_x;
+         i32 effect_rect_y = guest_output_flow.output_y;
++        VkDescriptorSet source = paint_context_.guest_output_descriptor_sets[
++            PaintContext::kGuestOutputDescriptorSetGuestOutput0Sampled +
++            guest_output_image_paint_ref_index];
++        VkPipeline override_pipeline = VK_NULL_HANDLE;
++#if REX_PLATFORM_PROSPERO
++        static_assert(gh::fsr::Pass::count == PaintContext::kSubmissionCount);
++        const VkExtent2D input = guest_output_image->GetExtent();
++        const VkExtent2D target = paint_context_.swapchain_extent;
++        const VkFormat format = paint_context_.swapchain_render_pass_format;
++        if (gh::render::selected().fsr && effect_rect_x == 0 && effect_rect_y == 0 &&
++            effect_rect_size.first == target.width && effect_rect_size.second == target.height &&
++            input.width < target.width && input.height < target.height &&
++            GetGuestOutputPaintPipelineLayoutIndex(effect) == kGuestOutputPaintPipelineLayoutIndexBilinear) {
++          if (!fsr_.attempted) {
++            const bool ready = fsr_.initialize(
++                dfn, device, vulkan_device_->GetMemoryTypes().device_local,
++                guest_output_paint_image_descriptor_set_layout_, paint_context_.swapchain_render_pass,
++                format, target, [this](VkRenderPass pass, VkShaderModule shader) {
++                  return CreateGuestOutputPaintPipeline(GuestOutputPaintEffect::kBilinear, pass, shader);
++                });
++            if (ready) {
++              REXUI_INFO("[PS5 FSR1] EASU + RCAS {}x{} to {}x{}", input.width, input.height,
++                         target.width, target.height);
++            } else {
++              REXUI_WARN("[PS5 FSR1] setup failed, using bilinear scaling");
++            }
++          }
++          if (fsr_.compatible(target, format)) {
++            source = fsr_.record(dfn, draw_command_buffer,
++                guest_output_paint_pipeline_layouts_[kGuestOutputPaintPipelineLayoutIndexBilinear],
++                source, static_cast<u32>(current_paint_submission_index % paint_submission_count));
++            override_pipeline = fsr_.sharpen;
++          }
++        }
++#endif
+         dfn.vkCmdBeginRenderPass(draw_command_buffer, &swapchain_render_pass_begin_info,
+                                  VK_SUBPASS_CONTENTS_INLINE);
+         swapchain_image_pass_begun = true;
+@@ -1208,7 +1272,8 @@
+ 
+         const PaintContext::GuestOutputPaintPipeline& effect_pipeline =
+             paint_context_.guest_output_paint_pipelines[static_cast<size_t>(effect)];
+-        VkPipeline effect_vulkan_pipeline = effect_pipeline.swapchain_pipeline;
++        VkPipeline effect_vulkan_pipeline = override_pipeline != VK_NULL_HANDLE
++                                                ? override_pipeline : effect_pipeline.swapchain_pipeline;
+         REX_ASSERT(effect_vulkan_pipeline != VK_NULL_HANDLE);
+         dfn.vkCmdBindPipeline(draw_command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
+                               effect_vulkan_pipeline);
+@@ -1218,14 +1283,10 @@
+         VkPipelineLayout guest_output_paint_pipeline_layout =
+             guest_output_paint_pipeline_layouts_[guest_output_paint_pipeline_layout_index];
+ 
+-        PaintContext::GuestOutputDescriptorSet effect_src_descriptor_set =
+-            static_cast<PaintContext::GuestOutputDescriptorSet>(
+-                PaintContext::kGuestOutputDescriptorSetGuestOutput0Sampled +
+-                guest_output_image_paint_ref_index);
+         dfn.vkCmdBindDescriptorSets(
+             draw_command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
+             guest_output_paint_pipeline_layout, 0, 1,
+-            &paint_context_.guest_output_descriptor_sets[effect_src_descriptor_set], 0, nullptr);
++            &source, 0, nullptr);
+ 
+         GuestOutputPaintRectangleConstants effect_rect_constants;
+         f32 effect_x_to_ndc = 2.0f / guest_output_viewport.width;
+@@ -1402,6 +1463,10 @@
+         vulkan_device_->AcquireQueue(paint_context_.present_queue_family, 0);
+     present_result = dfn.vkQueuePresentKHR(queue_acquisition.GetQueue(), &present_info);
+   }
++#if REX_PLATFORM_PROSPERO
++  if (guest_output_image && (present_result == VK_SUCCESS || present_result == VK_SUBOPTIMAL_KHR))
++    gh::render::stats.present(gh::render::micros());
++#endif
+   switch (present_result) {
+     case VK_SUCCESS:
+       return PaintResult::kPresented;
+@@ -1597,12 +1662,14 @@
+ }
+ 
+ VkPipeline VulkanPresenter::CreateGuestOutputPaintPipeline(GuestOutputPaintEffect effect,
+-                                                           VkRenderPass render_pass) {
++                                                           VkRenderPass render_pass,
++                                                           VkShaderModule fragment) {
+   VkPipelineShaderStageCreateInfo stages[2] = {
+       objects::BuildShaderStage(VK_SHADER_STAGE_VERTEX_BIT, VK_NULL_HANDLE),
+       objects::BuildShaderStage(VK_SHADER_STAGE_FRAGMENT_BIT, VK_NULL_HANDLE)};
+   stages[0].module = guest_output_paint_vs_;
+-  stages[1].module = guest_output_paint_fs_[static_cast<size_t>(effect)];
++  stages[1].module = fragment != VK_NULL_HANDLE
++                         ? fragment : guest_output_paint_fs_[static_cast<size_t>(effect)];
+   REX_ASSERT(stages[1].module != VK_NULL_HANDLE);
+ 
+   VkPipelineVertexInputStateCreateInfo vertex_input_state = {};

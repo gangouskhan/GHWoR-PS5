@@ -1,0 +1,140 @@
+#!/usr/bin/env python3
+"""Check the native console release in isolation, without any console or user files."""
+from pathlib import Path
+import hashlib
+import json
+import re
+import struct
+import subprocess
+import tempfile
+from zipfile import ZipFile
+
+ROOT = Path(__file__).resolve().parents[1]
+APP = ROOT / "build/native"
+TITLE = "PPSA98683"
+ARCHIVE = ROOT / "dist/GHWoR-PS5-v1.0.0-native.zip"
+
+
+def entry_and_code(path):
+    data = path.read_bytes()
+    entry, offset = struct.unpack_from("<QQ", data, 24)
+    size, count = struct.unpack_from("<HH", data, 54)
+    for index in range(count):
+        kind, flags, at, start, _, length = struct.unpack_from("<IIQQQQ", data, offset + size * index)
+        if kind == 1 and flags & 1 and start <= entry < start + length:
+            return entry, start, hashlib.sha256(data[at:at+length]).hexdigest()
+    raise AssertionError("Application has no executable entry")
+
+
+def check_update(z, root, title, home):
+    # Exercise an app-only transfer while player files already exist on the device.
+    for name in ("isos/backup.iso", "userdata/B13EBABEBABEBABE/41560883/00000001/save",
+                 "userdata/profiles/12345678/B13EBABEBABEBABE/41560883/00000001/save",
+                 "userdata/profiles/12345678/graphics.txt", "userdata/profiles/12345678/.rc3-imported", "userdata/profiles/11111111/ghwor_options.toml",
+                 "userdata/0000000000000000/41560883/00000002/pack/songs.txt",
+                 "ghwor.toml", "ghwor_options.toml", "assets/installed", "logs/boot.log"):
+        p = home / name
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(f"fixture {name}")
+
+    def snapshot():
+        return {p.relative_to(home): (p.stat().st_ino, p.stat().st_mtime_ns, p.read_bytes())
+                for p in home.rglob("*") if p.is_file()}
+
+    before = snapshot()
+    (title / "eboot.bin").write_bytes(b"previous version")
+    for clean in (False, True):
+        if clean:
+            # Also simulate removing only the old title directory before copying.
+            title.rename(root / "previous-app")
+        for member in z.infolist():
+            if member.filename.startswith(f"data/homebrew/{TITLE}/") and not member.is_dir():
+                z.extract(member, root)
+        assert before == snapshot()
+        subprocess.run(["sha256sum", "--quiet", "-c", "SHA256SUMS"], cwd=title, check=True)
+
+
+def validate():
+    assert entry_and_code(ROOT / "build/ps5/GHWoR.elf") == entry_and_code(APP / "eboot.elf")
+    with tempfile.TemporaryDirectory() as temp, ZipFile(ARCHIVE) as z:
+        assert z.testzip() is None
+        for member in z.infolist():
+            assert ".." not in Path(member.filename).parts
+            assert member.filename.startswith("data/homebrew/" + TITLE + "/") or member.filename in {
+                "data/ghwor/isos/", "data/ghwor/isos/UPLOAD ISOS HERE"}
+            if not member.is_dir():
+                # Model a file manager that ignores directory entries.
+                z.extract(member, temp)
+        title = Path(temp) / "data/homebrew" / TITLE
+        home = Path(temp) / "data/ghwor"
+        marker = home / "isos/UPLOAD ISOS HERE"
+        assert set(home.rglob("*")) == {home / "isos", marker}
+        assert marker.stat().st_size == (ROOT / "deploy" / marker.relative_to(temp)).stat().st_size == 0
+        param = json.loads((title / "sce_sys/param.json").read_text())
+        assert param["titleId"] == TITLE and param["contentVersion"] == "02.002.011"
+        assert param["downloadDataSize"] == 0
+        assert not any((title / name).exists() for name in ("isos", "assets", "userdata", ".install", "logs"))
+        binary = (title / "eboot.bin").read_bytes()
+        assert b"[GHWoR] v1.0.0 CPU initialization complete" in binary
+        assert b"[GHWoR] v1.0.0 native main reached" in binary
+        assert b"Skipped - no song import for this disc" in binary
+        assert b"This disc has no supported tracklist import." not in binary
+        assert b"DualSense frets from green to orange" in binary
+        assert b"Direct memory thread stacks at launch" in binary
+        assert b"PS5 clock resolution" in binary
+        for item in (b"[PS5 FSR1] EASU + RCAS", b"[PS5 frames]", b"[PS5 pacing]", b"graphics.txt",
+                     b"Hold Options for graphics", b"D-pad to choose", b"Stage 60", b"Performance", b"Original"):
+            assert item in binary, item
+        for name in ("easu", "rcas"):
+            shader = (ROOT / f"build/fsr/{name}.spv").read_bytes()
+            assert len(shader) > 1024 and shader in binary
+        assert (title / "licenses/amd-fsr1/LICENSE.txt").read_bytes() == (
+            ROOT / "dependencies/NativeXRenderer/thirdparty/fsr1/LICENSE.txt").read_bytes()
+        assert b"[PS5 chart] expired note" in binary and b"[PS5 chart] waiting for note" in binary
+        assert b"204:6400=20000,12:20000=60000,608:768=1536" in binary
+        assert b"PS5 Vulkan pipeline workers started" in binary
+        assert b"Vulkan pipeline worker {} unavailable" in binary
+        assert b"Vulkan storage worker unavailable" in binary
+        assert b"PS5 guest memory: registered all views in the reserved range" in binary
+        assert b"Unable to find a continuous block in the 64bit address space." not in binary
+        assert b"Waiting for Cross to retry or Triangle for Fret Test" in binary
+        assert b"Reading ISO folder" in binary and b"checking read-only descriptor" in binary
+        assert b"Close the app and launch again to retry" not in binary
+        assert (title / "licenses/compiler-rt/LICENSE.TXT").read_bytes() == (
+            ROOT / "third_party/compiler-rt/LICENSE.TXT").read_bytes()
+        for path in (b"isos/", b"assets", b"ghwor.toml", b"userdata/cache", b"logs/boot.log"):
+            assert b"/data/ghwor/" + path in binary
+        for item in (b"userdata/profiles", b"kernel.profile_root", b"kernel.profile_name", b".rc3-imported"):
+            assert item in binary
+        for stale in (b"/app0/isos", b"/download0/ghwor", b"/data/homebrew/", b".rex_write_check_"):
+            assert stale not in binary
+        for p in title.rglob("*"):
+            if p.is_file():
+                data = p.read_bytes()
+                assert data == (ROOT / "deploy" / p.relative_to(temp)).read_bytes()
+                assert not data.startswith(b"\x7fELF") and bytes(ROOT) not in data
+                if b"\0" in data:
+                    assert p.relative_to(title).as_posix() in {"eboot.bin", "sce_sys/icon0.png", "sce_module/libc.prx"}
+        for p in (title / "eboot.bin", title / "sce_module/libc.prx"):
+            report = subprocess.check_output([APP / "ps5-native-tool", "self", "--inspect", "--file", p], text=True)
+            assert "integrity: valid" in report
+        guide = (title / "README.md").read_text()
+        for doc in (guide, (ROOT / "README.md").read_text()):
+            for text in ("DualSense controls", "L2", "L1", "R1", "R2", "Open bass note", "Star Power",
+                         "Supported guitars", "RIFFMASTER", "20th Anniversary", "3651:8610", "3958:5600",
+                         "Quickplay+", "World Tour", "Metallica", "Smash Hits", "Van Halen", "Guitar Hero 5",
+                         "Band Hero", "Guitar Hero II", "Aerosmith", "Gustavo Garcia"):
+                assert text in doc, text
+        for line in (ROOT / "ADDITIONAL-TERMS.md").read_text().splitlines():
+            if line.startswith("> Includes code"):
+                assert line[2:] in (title / "NOTICES.md").read_text()
+        for link in re.findall(r"\]\(([^)]+)\)", (title / "README.md").read_text()):
+            assert (title / link).is_file()
+        subprocess.run(["sha256sum", "--quiet", "-c", "SHA256SUMS"], cwd=title, check=True)
+        subprocess.run(["sha256sum", "--quiet", "-c", ARCHIVE.name + ".sha256"], cwd=ARCHIVE.parent, check=True)
+        check_update(z, Path(temp), title, home)
+    print("Native entry, executable code, file-only transfer, app update, clean reinstall and hashes verified.")
+
+
+if __name__ == "__main__":
+    validate()

@@ -1,0 +1,47 @@
+# USB guitar input on PS5
+
+Use the guitar's USB receiver or a supported wired mode. Turn on the guitar and
+check the displayed USB status. The game reads up to four USB guitars. Fret Test reads a single guitar, so test receivers one at a time.
+See [the guitar mappings](guitars.md) for the model IDs and button assignments.
+Bluetooth pairing is outside this USB backend.
+
+| Status | Meaning |
+| --- | --- |
+| No supported USB guitar | The receiver is absent, hidden, or has an unknown ID. Check the receiver and mode selector. |
+| Discovery, directory, or config error | The application could not access a device description. The number is the system error code. |
+| No unique HID input | The configuration lacks a single eligible guitar input endpoint. |
+| Input open error 13 | The application does not have permission to read the endpoint. |
+| Waiting for input | The endpoint opened. Check pairing and guitar power. |
+| Receiving | The decoder recognized a report. Check both strum directions, frets, whammy and tilt. |
+| Input timed out or disconnected | The reader closed the handle. Discovery resumes in about a second. |
+
+## How it works
+
+The reader opens `/dev/ugenB.A` read-only and requests the cached device
+descriptor. For a recognized guitar it reads the active configuration through
+[the SDK's USB ioctls](https://github.com/ps5-payload-dev/sdk/blob/master/include/freebsd/dev/usb/usb_ioctl.h).
+It selects a non-boot HID interrupt IN endpoint from the
+[USB configuration and interface descriptors](https://www.usb.org/document-library/usb-20-specification),
+then opens only that endpoint under `/dev/usb/B.A.E` for nonblocking reads.
+There is no driver detachment, change to permissions, or device output.
+
+The choice of descriptor operations follows
+[the FreeBSD ugen implementation](https://github.com/freebsd/freebsd-src/blob/releng/11.4/sys/dev/usb/usb_generic.c)
+and [PS5 USB observations](https://github.com/hebiii994/ps5-solobridge#readme).
+A [RIFFMASTER log from PS5SX2](https://github.com/Swordpdf/PS5SX2/issues/103)
+shows a 64-byte report on a PS5 with firmware 13.60 and also documents
+that some processes cannot read the endpoint.
+
+Poll regularly and consume each valid report in order. A temporary lack of
+data leaves the last state held. An unplug, read failure or two seconds with
+no valid reports clears the connection. The caller should release any held
+inputs when `connected()` becomes false. The timeout assumes the receiver
+keeps sending reports at rest.
+
+## Verification
+
+The reader was cross-compiled and linked as a test ELF using the public
+PS5 payload SDK v0.50. Host tests exercise synthetic descriptors, including
+composite devices, truncated data and ambiguous endpoints. The transport has
+also been exercised with simulated I/O. Physical receiver access, button
+behavior and timing still need confirmation on a PS5.

@@ -1,0 +1,2 @@
+/* Only imported platform APIs belong in the app's dynamic symbol table. */
+{ local: *; };

@@ -1,0 +1,112 @@
+diff --git a/src/base/threading_posix.cpp b/src/base/threading_posix.cpp
+index 418706b..1364427 100644
+--- a/src/base/threading_posix.cpp
++++ b/src/base/threading_posix.cpp
+@@ -1175,7 +1175,8 @@ class PosixCondition<Thread> : public PosixConditionBase {
+     pthread_attr_t attr;
+     if (pthread_attr_init(&attr) != 0)
+       return false;
+-    if (pthread_attr_setstacksize(&attr, params.stack_size) != 0) {
++    if (const int error = pthread_attr_setstacksize(&attr, params.stack_size); error != 0) {
++      REXSYS_ERROR("pthread_attr_setstacksize failed ({}) for {} bytes", error, params.stack_size);
+       pthread_attr_destroy(&attr);
+       return false;
+     }
+@@ -1192,9 +1193,10 @@ class PosixCondition<Thread> : public PosixConditionBase {
+       }
+     }
+     ThreadStartData* const start = start_data.release();
+-    if (pthread_create(&thread_, &attr, ThreadStartRoutine, start) != 0) {
++    if (const int error = pthread_create(&thread_, &attr, ThreadStartRoutine, start); error != 0) {
+       start_data.reset(start);
+       pthread_attr_destroy(&attr);
++      REXSYS_ERROR("pthread_create failed ({}) for a {} byte stack", error, params.stack_size);
+       return false;
+     }
+     owns_thread_ = true;
+diff --git a/src/gpu/xenos/vulkan/pipeline_cache.cpp b/src/gpu/xenos/vulkan/pipeline_cache.cpp
+index 3078183..e1c8601 100644
+--- a/src/gpu/xenos/vulkan/pipeline_cache.cpp
++++ b/src/gpu/xenos/vulkan/pipeline_cache.cpp
+@@ -167,10 +167,13 @@ bool VulkanPipelineCache::Initialize() {
+   creation_threads_busy_ = 0;
+   startup_loading_ = false;
+   creation_completion_event_ = rex::platform::Event::CreateManualResetEvent(true);
+-  REX_ASSERT(creation_completion_event_ != nullptr);
++  if (!creation_completion_event_) {
++    REXGPU_WARN("Vulkan pipeline completion event unavailable, using synchronous creation");
++  }
+   creation_completion_set_event_ = false;
+   creation_threads_shutdown_from_ = SIZE_MAX;
+-  if (command_processor_.GetVulkanSettings().pipeline_creation_threads.Get() != 0) {
++  if (creation_completion_event_ &&
++      command_processor_.GetVulkanSettings().pipeline_creation_threads.Get() != 0) {
+     size_t creation_thread_count;
+     if (command_processor_.GetVulkanSettings().pipeline_creation_threads.Get() < 0) {
+       creation_thread_count = std::max(logical_processor_count * 3 / 4, static_cast<u32>(1));
+@@ -179,15 +182,27 @@ bool VulkanPipelineCache::Initialize() {
+           static_cast<u32>(command_processor_.GetVulkanSettings().pipeline_creation_threads.Get()),
+           logical_processor_count);
+     }
++#if REX_PLATFORM_PROSPERO
++    // Leave room for the game's own workers, audio and the driver at startup.
++    creation_thread_count = std::min<size_t>(creation_thread_count, 2);
++#endif
+     for (size_t i = 0; i < creation_thread_count; ++i) {
+       std::unique_ptr<rex::platform::Thread> creation_thread =
+           rex::platform::Thread::Create({}, [this, i]() { CreationThread(i); });
+-      REX_ASSERT(creation_thread != nullptr);
++      if (!creation_thread) {
++        // The existing draw path creates pipelines inline when the pool is empty.
++        REXGPU_WARN("Vulkan pipeline worker {} unavailable, keeping {} workers", i,
++                    creation_threads_.size());
++        break;
++      }
+       creation_thread->SetName("Vulkan Pipelines");
+       creation_threads_.push_back(std::move(creation_thread));
+     }
+   }
+ 
++#if REX_PLATFORM_PROSPERO
++  REXGPU_INFO("PS5 Vulkan pipeline workers started: {}", creation_threads_.size());
++#endif
+   return true;
+ }
+ 
+@@ -443,6 +458,10 @@ void VulkanPipelineCache::InitializeShaderStorage(const std::filesystem::path& c
+       creation_thread_count = std::max(creation_thread_count, static_cast<size_t>(1));
+     }
+     creation_thread_count = std::min(creation_thread_count, pipeline_creations.size());
++#if REX_PLATFORM_PROSPERO
++    // Preload on the calling thread rather than allocating another worker pool.
++    creation_thread_count = std::min<size_t>(creation_thread_count, 1);
++#endif
+ 
+     std::atomic<size_t> next_creation_index(0);
+     std::atomic<size_t> created_pipeline_count(0);
+@@ -467,7 +486,11 @@ void VulkanPipelineCache::InitializeShaderStorage(const std::filesystem::path& c
+       for (size_t i = 0; i < creation_thread_count; ++i) {
+         std::unique_ptr<rex::platform::Thread> creation_thread =
+             rex::platform::Thread::Create({}, creation_worker);
+-        REX_ASSERT(creation_thread != nullptr);
++        if (!creation_thread) {
++          REXGPU_WARN("Vulkan preload worker unavailable, finishing on the current thread");
++          creation_worker();
++          break;
++        }
+         creation_thread->SetName("Vulkan Pipelines");
+         creation_threads.push_back(std::move(creation_thread));
+       }
+@@ -504,7 +527,11 @@ void VulkanPipelineCache::InitializeShaderStorage(const std::filesystem::path& c
+   storage_.write_flush_pipelines = false;
+   storage_.write_thread_shutdown = false;
+   storage_.write_thread = rex::platform::Thread::Create({}, [this]() { StorageWriteThread(); });
+-  REX_ASSERT(storage_.write_thread != nullptr);
++  if (!storage_.write_thread) {
++    REXGPU_WARN("Vulkan storage worker unavailable, disabling shader cache writes for this session");
++    storage_.Shutdown();
++    return;
++  }
+   storage_.write_thread->SetName("Vulkan Storage writer");
+ }
+ 

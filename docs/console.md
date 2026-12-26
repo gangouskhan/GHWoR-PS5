@@ -6,18 +6,23 @@
 
 ### Install or update
 
-For a clean app reinstall, close the game and remove only the old GHWoR folder at `/data/homebrew/PPSA98683/` after checking it contains no personal files. Keep `/data/ghwor/` with your ISOs, songs, settings and saves. This version reuses existing installed discs, tracklists and profiles.
+Extract the native ZIP on your computer. Choose **one** location for the app. All game data stays in `/data/ghwor/` on internal storage, including when you run the app from an M.2 SSD.
 
-**Already have ISOs in `/data/ghwor/isos/`?** Leave them in place. Update only the `PPSA98683` application folder. If you put ISOs inside an earlier app folder, move them to `/data/ghwor/isos/` before replacing that app. If you have progress from RC3, launch first with the PS5 user who should keep it.
+| App storage | Copy `data/homebrew/PPSA98683` into | Final app folder |
+| --- | --- | --- |
+| Internal storage | `/data/homebrew/` | `/data/homebrew/PPSA98683/` |
+| M.2 SSD | `/mnt/ext1/homebrew/` | `/mnt/ext1/homebrew/PPSA98683/` |
 
-1. Unzip the player ZIP on your computer. Its `data` folder mirrors the PS5's existing `/data/` folder. Copy `data/homebrew/PPSA98683` into `/data/homebrew/`. If that ID belongs to an unrelated app, keep it intact.
-2. Confirm that `/data/homebrew/PPSA98683/eboot.bin` is one level below `homebrew`. Keep `sce_sys` and `sce_module` beside it.
-3. For a new install, copy `data/ghwor` into `/data/`. The empty file `UPLOAD ISOS HERE` keeps the `isos` folder visible during file-only transfers. The app also creates missing folders at startup.
+**Updating or reinstalling?** Close the game. Replace only the existing `PPSA98683` app folder at the location you used. Keep `/data/ghwor/` intact. The app reuses your installed game, tracklists, settings and saves. If an older app folder contains personal files, move them out first. Leave ISOs in `/data/ghwor/isos/`. If you have progress from RC3, launch first with the PS5 user who should keep it.
+
+1. Copy the `PPSA98683` folder to your chosen location above. If that ID belongs to an unrelated app, keep it intact.
+2. Check that `eboot.bin`, `sce_sys` and `sce_module` are directly inside `PPSA98683`.
+3. On first install, copy `data/ghwor` into `/data/` **for either app location**. The empty file `UPLOAD ISOS HERE` keeps the `isos` folder visible during file-only transfers. The app also creates missing folders at startup.
 4. Place your own uncompressed Xbox 360 **Warriors of Rock** ISO in `/data/ghwor/isos/`. Keep a backup. You can close your file manager after transferring the files. The game reads them directly.
 5. Refresh the homebrew app list and launch **Guitar Hero: Warriors of Rock - Ultimate Edition** from its tile. Disc Setup checks the discs, installs the base game, imports supported tracklists and starts the game offline. Keep the console on until setup finishes. Check the songs in Quickplay+ before archiving the ISOs.
 
 ```text
-/data/homebrew/PPSA98683/
+/mnt/ext1/homebrew/PPSA98683/    M.2 example (internal uses /data/homebrew/PPSA98683/)
     eboot.bin
     sce_sys/
         param.json
@@ -25,7 +30,7 @@ For a clean app reinstall, close the game and remove only the old GHWoR folder a
     sce_module/
         libc.prx
 
-/data/ghwor/
+/data/ghwor/                     same for both app locations
     isos/
         UPLOAD ISOS HERE
         Warriors of Rock.iso     supplied by you
@@ -47,7 +52,7 @@ To check the app before transferring a large ISO, launch with an empty `isos` di
 | Guitar Hero 5 | 85 |
 | Band Hero | 65 |
 
-Find the imports in **Quickplay+**. Look for a song from the disc in the song list. The game merges duplicate song IDs, so the number of new entries can be lower than the table total. Imports add songs, not separate playable games, Quest chapters, characters, venues or instruments. The PS5 importer uses the discs directly and omits separate desktop export-pack corrections.
+Find the imports in **Quickplay+**. Look for a song from the disc in the song list. The game merges duplicate song IDs, so the number of new entries can be lower than the table total. Imports add songs only. They leave Quest, characters, venues and instruments unchanged. The PS5 importer uses the discs directly and omits separate desktop export-pack corrections.
 
 **Guitar Hero II, Guitar Hero III: Legends of Rock and Guitar Hero: Aerosmith** supply no songs or characters in this port. Disc Setup quietly skips them. If you already uploaded them, you can remove those copies from the PS5 with the app closed.
 
@@ -117,7 +122,7 @@ Each user gets a folder under `/data/ghwor/userdata/profiles/`. Its name is the 
 
 ### Storage and troubleshooting
 
-- Allow about 6 GiB beyond the original ISO for the base install and more for additional tracklists. The app needs direct read and write access to `/data/ghwor/`. It has no alternate storage location or file manager connection.
+- Allow about 6 GiB of free space on internal storage beyond the original ISO for the base installation and more for additional tracklists. The app reads and writes `/data/ghwor/` directly, even when launched from M.2. You can close the file manager after copying the files.
 - Under `/data/ghwor/`, the base game goes in `assets/`, imported tracklists in `userdata/0000000000000000/`, shader caches in `userdata/cache/` and temporary installs in `.install/`. The top-level `ghwor.toml` holds common defaults. Each player's `ghwor_options.toml` and `ghwor.toml` live in their profile folder.
 - If the tile never appears, check folder nesting and refresh the homebrew app list. Do not launch the individual `eboot.bin` file.
 - If the disc is rejected, the required Xbox 360 base executable is 10,006,528 bytes with CRC32 `62201F03` and media ID `664C4807`. Setup checks the version automatically.

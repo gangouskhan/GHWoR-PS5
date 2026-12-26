@@ -4,6 +4,7 @@ from pathlib import Path
 import hashlib
 import json
 import re
+import shutil
 import struct
 import subprocess
 import tempfile
@@ -26,7 +27,7 @@ def entry_and_code(path):
     raise AssertionError("Application has no executable entry")
 
 
-def check_update(z, root, title, home):
+def check_update(z, root, home):
     # Exercise an app-only transfer while player files already exist on the device.
     for name in ("isos/backup.iso", "userdata/B13EBABEBABEBABE/41560883/00000001/save",
                  "userdata/profiles/12345678/B13EBABEBABEBABE/41560883/00000001/save",
@@ -42,16 +43,27 @@ def check_update(z, root, title, home):
                 for p in home.rglob("*") if p.is_file()}
 
     before = snapshot()
-    (title / "eboot.bin").write_bytes(b"previous version")
-    for clean in (False, True):
-        if clean:
-            # Also simulate removing only the old title directory before copying.
-            title.rename(root / "previous-app")
-        for member in z.infolist():
-            if member.filename.startswith(f"data/homebrew/{TITLE}/") and not member.is_dir():
-                z.extract(member, root)
-        assert before == snapshot()
-        subprocess.run(["sha256sum", "--quiet", "-c", "SHA256SUMS"], cwd=title, check=True)
+    source = Path("data/homebrew") / TITLE
+    for location in ("data/homebrew", "mnt/ext1/homebrew"):
+        title = root / location / TITLE
+        title.mkdir(parents=True, exist_ok=True)
+        (title / "eboot.bin").write_bytes(b"previous version")
+        for clean in (False, True):
+            if clean:
+                # Move just the previous app aside for a clean reinstall.
+                title.rename(title.with_name("previous-app"))
+            for member in z.infolist():
+                path = Path(member.filename)
+                if member.is_dir() or not path.is_relative_to(source):
+                    continue
+                dest = title / path.relative_to(source)
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                with z.open(member) as src, dest.open("wb") as out:
+                    shutil.copyfileobj(src, out)
+            assert (title / "eboot.bin").is_file()
+            assert before == snapshot()
+            assert not (root / "mnt/ext1/data").exists()
+            subprocess.run(["sha256sum", "--quiet", "-c", "SHA256SUMS"], cwd=title, check=True)
 
 
 def validate():
@@ -106,7 +118,8 @@ def validate():
             assert b"/data/ghwor/" + path in binary
         for item in (b"userdata/profiles", b"kernel.profile_root", b"kernel.profile_name", b".rc3-imported"):
             assert item in binary
-        for stale in (b"/app0/isos", b"/download0/ghwor", b"/data/homebrew/", b".rex_write_check_"):
+        for stale in (b"/app0/isos", b"/download0/ghwor", b"/data/homebrew/",
+                      b"/mnt/ext1/homebrew/", b".rex_write_check_"):
             assert stale not in binary
         for p in title.rglob("*"):
             if p.is_file():
@@ -120,7 +133,8 @@ def validate():
             assert "integrity: valid" in report
         guide = (title / "README.md").read_text()
         for doc in (guide, (ROOT / "README.md").read_text()):
-            for text in ("DualSense controls", "L2", "L1", "R1", "R2", "Open bass note", "Star Power",
+            for text in (f"/data/homebrew/{TITLE}/", f"/mnt/ext1/homebrew/{TITLE}/", "M.2", "/data/ghwor/isos/",
+                         "DualSense controls", "L2", "L1", "R1", "R2", "Open bass note", "Star Power",
                          "Supported guitars", "RIFFMASTER", "20th Anniversary", "3651:8610", "3958:5600",
                          "Quickplay+", "World Tour", "Metallica", "Smash Hits", "Van Halen", "Guitar Hero 5",
                          "Band Hero", "Guitar Hero II", "Aerosmith", "Gustavo Garcia"):
@@ -132,8 +146,8 @@ def validate():
             assert (title / link).is_file()
         subprocess.run(["sha256sum", "--quiet", "-c", "SHA256SUMS"], cwd=title, check=True)
         subprocess.run(["sha256sum", "--quiet", "-c", ARCHIVE.name + ".sha256"], cwd=ARCHIVE.parent, check=True)
-        check_update(z, Path(temp), title, home)
-    print("Native entry, executable code, file-only transfer, app update, clean reinstall and hashes verified.")
+        check_update(z, Path(temp), home)
+    print("Native entry, code, file-only transfer, internal and M.2 app updates, clean reinstalls and hashes verified.")
 
 
 if __name__ == "__main__":

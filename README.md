@@ -11,12 +11,19 @@ An unofficial native PS5 homebrew port of [Gustavo Garcia and the GHWoR team's U
 
 ## Install and play
 
-1. Extract the native ZIP. Copy `data/homebrew/PPSA98683` to `/data/homebrew/` on the PS5. The app should be at `/data/homebrew/PPSA98683/eboot.bin`.
-2. On a first install, copy `data/ghwor` into `/data/`. Put your **Warriors of Rock** ISO directly in `/data/ghwor/isos/`. Use an uncompressed, single-file Xbox 360 image. Optional discs can go in the same folder.
+Extract the native ZIP. Copy the **`PPSA98683`** folder from `data/homebrew/` to **one** of these locations. Keep `eboot.bin` directly inside `PPSA98683`.
+
+| App storage | App folder on PS5 | Data folder on PS5 |
+| --- | --- | --- |
+| Internal storage | `/data/homebrew/PPSA98683/` | `/data/ghwor/` |
+| M.2 SSD | `/mnt/ext1/homebrew/PPSA98683/` | `/data/ghwor/` |
+
+1. On a first install, copy `data/ghwor` into `/data/` **even if the app is on M.2**. Leave an existing `/data/ghwor/` in place.
+2. Put your **Warriors of Rock** ISO directly in `/data/ghwor/isos/`. Use an uncompressed, single-file Xbox 360 image. Optional discs can go in the same folder.
 3. Refresh the homebrew list and launch the **Guitar Hero: Warriors of Rock** tile. Let Disc Setup finish. Leave enough space for the ISOs, about 6 GiB for the base installation, and extra space for imported songs.
 4. Choose **Quickplay+** to browse imported songs, or start **Quest** to play the Warriors of Rock campaign.
 
-**Updating from a test build?** Close the app and replace only `/data/homebrew/PPSA98683/`. Keep `/data/ghwor/` intact. That folder holds the installation, shared songs, settings, shader cache and local saves. Switch PS5 users and restart the app to change the save owner. These saves are managed by the app and do not sync to PS Plus.
+**Updating from a test build?** Close the app and replace only `PPSA98683` in its current location. Keep `/data/ghwor/` intact. That folder holds the installation, shared songs, settings, shader cache and local saves. Switch PS5 users and restart the app to change the save owner. These saves are managed by the app and do not sync to PS Plus.
 
 ## Song imports
 
@@ -31,7 +38,7 @@ An unofficial native PS5 homebrew port of [Gustavo Garcia and the GHWoR team's U
 | Guitar Hero 5 | 85 |
 | Band Hero | 65 |
 
-Find the imports in **Quickplay+**. Look for a song from the disc in the song list. The game merges duplicate song IDs, so the number of new entries can be lower than the table total. Imports add songs, not separate playable games, Quest chapters, characters, venues or instruments. The PS5 importer uses the discs directly and omits separate desktop export-pack corrections.
+Find the imports in **Quickplay+**. Look for a song from the disc in the song list. The game merges duplicate song IDs, so the number of new entries can be lower than the table total. Imports add songs only. They leave Quest, characters, venues and instruments unchanged. The PS5 importer uses the discs directly and omits separate desktop export-pack corrections.
 
 **Guitar Hero II, Guitar Hero III: Legends of Rock and Guitar Hero: Aerosmith** supply no songs or characters in this port. Disc Setup quietly skips them. If you already uploaded them, you can remove those copies from the PS5 with the app closed.
 

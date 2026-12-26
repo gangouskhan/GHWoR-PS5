@@ -72,7 +72,8 @@ def collect(folder):
                     raise ValueError("Missing Vulkan worker startup handling in eboot.bin")
                 required = (b"/data/ghwor/isos/", b"/data/ghwor/ghwor.toml", b"/data/ghwor/userdata/cache",
                             b"userdata/profiles", b"kernel.profile_root", b".rc3-imported")
-                obsolete = (b"/app0/isos", b"/download0/ghwor", b"/data/homebrew/", b".rex_write_check_")
+                obsolete = (b"/app0/isos", b"/download0/ghwor", b"/data/homebrew/",
+                            b"/mnt/ext1/homebrew/", b".rex_write_check_")
                 if not all(p in raw for p in required) or any(p in raw for p in obsolete):
                     raise ValueError("Incorrect storage layout in eboot.bin")
             if source.suffix == ".png" and struct.unpack_from(">II", raw, 16) != (512, 512):

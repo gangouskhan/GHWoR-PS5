@@ -6,6 +6,25 @@ An unofficial native PS5 homebrew port of [Gustavo Garcia and the GHWoR team's U
 
 **[Download v1.1.0 for PS5](https://github.com/gangouskhan/GHWoR-PS5/releases/download/v1.1.0/GHWoR-PS5-v1.1.0-native.zip)** · [Release notes](https://github.com/gangouskhan/GHWoR-PS5/releases/tag/v1.1.0) · [Installation guide](docs/console.md) · [Troubleshooting](docs/console.md#storage-and-troubleshooting)
 
+## Guitar Setup RC1 needs PS5 testers
+
+**Guitar support requires testing on a PS5.** Please try a PlayStation RIFFMASTER, CRKD Gibson SG (including the 20th Anniversary edition), Kramer or wired Xbox 360 Xplorer. A successful registration and a song played in Quickplay+ are both useful results. Please share your guitar log even if everything works.
+
+[Download the RC1 native ZIP](https://github.com/gangouskhan/GHWoR-PS5/releases/download/v1.1.1-rc1/GHWoR-PS5-v1.1.1-rc1-native.zip) · [Release notes](https://github.com/gangouskhan/GHWoR-PS5/releases/tag/v1.1.1-rc1) · [Full registration guide](https://github.com/gangouskhan/GHWoR-PS5/blob/v1.1.1-rc1/README.md#register-a-guitar)
+
+For this test, replace only the `PPSA98683` app folder in its current location. Keep `/data/ghwor/` intact. Connect one guitar and launch **Guitar Setup RC1** from the game tile. After Disc Setup and the profile screen, press **Triangle** at **Connect a guitar**. Follow the prompts and press **Cross** to save. The earlier Fret Test cannot create a registration log.
+
+### Share your guitar log on GitHub
+
+1. Complete registration and try a song in **Quickplay+**. If setup stalls, **hold Options on the DualSense for two seconds** to finish the report and keep your previous settings.
+2. Close the game and use your PS5 file manager to copy `/data/ghwor/logs/guitar-registration.log` to your computer. If the problem appears when you reopen the game, also copy `/data/ghwor/logs/guitar-reconnect.log` from that launch.
+3. Review the files for personal information. Open a matching issue or [create a GitHub issue](https://github.com/gangouskhan/GHWoR-PS5/issues/new). Drag the log into the comment box and wait for the upload to finish. If GitHub rejects the extension, rename the copy to `guitar-registration.txt`.
+4. Include **v1.1.1-rc1**, PS5 firmware, exact guitar model, PS5 or PS4 mode if applicable, cable or receiver, and front or rear USB port. Say which checks passed, how the guitar played in a song and whether it reconnected. For a failed check, say what you pressed and what the screen showed. Submit the issue or comment.
+
+Only the guitar logs are needed. Nothing is uploaded automatically. Keep your full boot and game logs, saves, ISOs and game files private.
+
+## Stable release
+
 **New in v1.1.0** — Import 189 song entries from Guitar Hero II, Guitar Hero III and Aerosmith, plus 321 character looks from eight games. [How to select imported characters](#how-to-select-imported-characters)
 
 > [!IMPORTANT]

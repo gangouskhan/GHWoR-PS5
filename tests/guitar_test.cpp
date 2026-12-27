@@ -150,6 +150,43 @@ void test_ranges() {
   }
 }
 
+void test_xplorer() {
+  constexpr uint16_t vid = 0x1430, pid = 0x4748;
+  CHECK(gh::is_xplorer(vid, pid) && !gh::is_ps5_guitar(vid, pid));
+  CHECK(!gh::is_xplorer(0x0e6f, 0x0249) && !gh::is_xplorer(vid, pid + 1));
+  gh::GuitarState state;
+  uint8_t report[64] = {0, 20, 0, 0, 66, 142, 0, 0, 0, 0, 0, 128, 0xc6, 0xfa};
+  CHECK(gh::decode_guitar(vid, pid, report, 20, state));
+  auto pad = gh::to_xinput(state);
+  CHECK(state.xusb_axes && !pad.buttons && pad.thumb_rx == -32768 && pad.thumb_ry == -1338);
+  constexpr uint16_t colors[] = {0x1000, 0x2000, 0x8000, 0x4000, 0x0100};
+  for (unsigned i = 0; i < 5; ++i) {
+    report[3] = colors[i] >> 8;
+    CHECK(gh::decode_guitar(vid, pid, report, 20, state));
+    CHECK(state.frets == (1u << i) && !state.solo_frets);
+  }
+  for (unsigned i = 0; i < 65536; ++i) {
+    report[2] = report[10] = i & 255;
+    report[3] = report[11] = i >> 8;
+    report[12] = ~i & 255;
+    report[13] = (~i >> 8) & 255;
+    CHECK(gh::decode_guitar(vid, pid, report, 20, state));
+    pad = gh::to_xinput(state);
+    CHECK(pad.buttons == (i & 0xf13f) && !state.p1 && !state.solo_frets);
+    CHECK(pad.thumb_rx == static_cast<int16_t>(i) && pad.thumb_ry == static_cast<int16_t>(~i));
+  }
+  for (size_t size = 0; size <= sizeof(report); ++size)
+    if (size != 20) CHECK(!gh::decode_guitar(vid, pid, report, size, state));
+  CHECK(!gh::decode_guitar(vid, pid, nullptr, 20, state));
+  CHECK(!gh::decode_guitar(vid, pid + 1, report, 20, state));
+  report[1] = 19;
+  CHECK(!gh::decode_guitar(vid, pid, report, 20, state));
+  report[1] = 20;
+  report[0] = 1;
+  CHECK(!gh::decode_guitar(vid, pid, report, 20, state));
+  CHECK(!state.xusb_axes && gh::to_xinput(state).buttons == 0);
+}
+
 void test_rejects() {
   gh::GuitarState state;
   uint8_t report[80] = {1};
@@ -174,6 +211,7 @@ void test_rejects() {
 int main() {
   test_ps5();
   test_ps4();
+  test_xplorer();
   test_device_formats();
   test_ranges();
   test_rejects();

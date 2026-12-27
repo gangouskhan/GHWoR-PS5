@@ -1,9 +1,11 @@
 #include "gh/usb.h"
+#include "fixture/xplorer.h"
 
 #include <stdio.h>
 #include <string.h>
 
 using gh::usb_detail::guitar_endpoint;
+using gh::usb_detail::xplorer_endpoint;
 
 #define CHECK(expr) do { \
   if (!(expr)) { fprintf(stderr, "USB test line %d failed: %s\n", __LINE__, #expr); return 1; } \
@@ -47,5 +49,21 @@ int main() {
   data[52] = 0x8f;
   data[54] = 128;
   CHECK(guitar_endpoint(data, sizeof(data)) == 15);
+  CHECK(!xplorer_endpoint(config, sizeof(config)));
+  CHECK(!guitar_endpoint(xplorer_config, sizeof(xplorer_config)));
+  CHECK(xplorer_endpoint(xplorer_config, sizeof(xplorer_config)) == 1);
+  for (size_t n = 0; n < sizeof(xplorer_config); ++n)
+    CHECK(!xplorer_endpoint(xplorer_config, n));
+  constexpr Edit malformed[] = {
+      {4, 0}, {5, 0}, {9, 1}, {11, 1}, {12, 1}, {13, 1}, {14, 3}, {15, 0}, {16, 3},
+      {18, 4}, {19, 0x22}, {20, 0}, {21, 2}, {22, 1}, {35, 6}, {37, 0x83}, {38, 2},
+      {39, 16}, {40, 1}, {41, 0}, {44, 0x81}, {44, 3}, {51, 0}, {102, 12},
+  };
+  for (const auto edit : malformed) {
+    uint8_t bad[sizeof(xplorer_config)];
+    memcpy(bad, xplorer_config, sizeof(bad));
+    bad[edit.offset] = edit.value;
+    CHECK(!xplorer_endpoint(bad, sizeof(bad)));
+  }
   puts("USB guitar descriptor tests passed");
 }

@@ -305,7 +305,6 @@ void Diagnostic::draw_panel(uint32_t* panel) {
   c.text(1295, 978, 3, "HOLD", grey);
   c.box(1386, 965, 162, 46, 7, 0x686b70, 0x39404a);
   c.box(1388, 967, 158, 42, 6, 0x292e36, 0x17191e);
-  c.center(1467, 978, 3, "OPTIONS", cream);
   c.end(right, 978, 3, "2 SEC TO EXIT", grey);
 }
 
@@ -328,10 +327,13 @@ void Diagnostic::draw(uint32_t* frame, const uint32_t* panel) const {
     }
   }
   rocker(c, *this);
-  needle(c, 401, (int(state.whammy) * 100 + 127) / 255);
-  needle(c, 1059, (int(to_xinput(state).thumb_ry) * 100 + 16383) / 32767);
+  const auto pad = to_xinput(state);
+  needle(c, 401, ((int(pad.thumb_rx) + 32768) * 100 + 32767) / 65535);
+  needle(c, 1059, pad.thumb_ry > 0 ? (int(pad.thumb_ry) * 100 + 16383) / 32767 : 0);
+  const char* pause = state.xusb_axes ? "START" : "OPTIONS";
+  c.center(1467, 978, 3, pause, cream);
   button(c, strip, 657, 400, "STAR POWER", state.back || state.p1);
-  button(c, strip, 744, 400, "OPTIONS", state.start);
+  button(c, strip, 744, 400, pause, state.start);
   button(c, strip, 831, 190, "LEFT", state.left);
   button(c, strip + 210, 831, 190, "RIGHT", state.right);
 
@@ -339,7 +341,7 @@ void Diagnostic::draw(uint32_t* frame, const uint32_t* panel) const {
   snprintf(s, sizeof(s), "%08u", reports);
   c.text(256, 975, 4, s, cream);
   if (name) {
-    snprintf(s, sizeof(s), "RAW  /  WHAMMY %03u   TILT %03u", unsigned(state.whammy), unsigned(state.tilt));
+    snprintf(s, sizeof(s), "RAW  /  WHAMMY %03d   TILT %03d", int(state.whammy), int(state.tilt));
     c.center(865, 978, 3, s, grey);
   } else {
     const unsigned seconds = now < idle_exit ? unsigned((idle_exit - now + 999) / 1000) : 0;

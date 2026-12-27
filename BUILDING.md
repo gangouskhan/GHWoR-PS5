@@ -4,13 +4,13 @@ The regular build uses previously generated code and never opens a disc, archive
 
 ```sh
 JOBS=6 ./scripts/build.sh
-(cd dist && sha256sum -c GHWoR-PS5-v1.1.0-native.zip.sha256)
+(cd dist && sha256sum -c GHWoR-PS5-v1.1.0-native_Xplorer.zip.sha256)
 (cd deploy/data/homebrew/PPSA98683 && sha256sum -c --quiet SHA256SUMS)
 ```
 
 ## Developer setup on a fresh checkout
 
-For the ready-to-play app, download the native ZIP from the [v1.1.0 release](https://github.com/gangouskhan/GHWoR-PS5/releases/tag/v1.1.0). The first source build needs the original 2.2.0 source tree and either existing ReXGlue output under `build/port/generated/default` or a matching developer-supplied `default.xex` to generate it. The code generator checks the 10,006,528-byte executable against CRC32 `62201F03`. Run the following once if you need to generate the title code.
+For this test build, choose `GHWoR-PS5-v1.1.0-native_Xplorer.zip` from the [v1.1.0 release](https://github.com/gangouskhan/GHWoR-PS5/releases/tag/v1.1.0). The first source build needs the original 2.2.0 source tree and either existing ReXGlue output under `build/port/generated/default` or a matching developer-supplied `default.xex` to generate it. The code generator checks the 10,006,528-byte executable against CRC32 `62201F03`. Run the following once if you need to generate the title code.
 
 ```sh
 export GH_SOURCE="/path/to/GHWoR-Ultimate-Edition-2.2.0"

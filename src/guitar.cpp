@@ -4,8 +4,9 @@ namespace gh {
 namespace {
 
 // Report sources and model-specific notes are in docs/guitars.md.
-enum class Format { PS4, PS4Bluetooth, PS5 };
+enum class Format { PS4, PS4Bluetooth, PS5, Xplorer };
 enum class P1 { None, R3, Touchpad };
+constexpr uint16_t kFretButtons[] = {0x1000, 0x2000, 0x8000, 0x4000, 0x0100};  // A B Y X LB
 
 struct Device {
   uint16_t vid, pid;
@@ -15,6 +16,7 @@ struct Device {
 };
 
 constexpr Device kDevices[] = {
+    {0x1430, 0x4748, Format::Xplorer, P1::None, "Xplorer Xbox 360"},
     {0x0e6f, 0x0249, Format::PS5, P1::R3, "RIFFMASTER PS5"},
     {0x0e6f, 0x024a, Format::PS4, P1::R3, "RIFFMASTER PS4"},
     {0x3651, 0x1600, Format::PS5, P1::Touchpad, "CRKD SG PS5"},
@@ -38,6 +40,29 @@ const Device* find_device(uint16_t vid, uint16_t pid) noexcept {
   return nullptr;
 }
 
+bool decode_xplorer(const uint8_t* report, size_t length, GuitarState& out) noexcept {
+  // The four short startup messages on this endpoint are not button states.
+  if (length != 20 || report[0] != 0 || report[1] != 20) return false;
+  const auto word = [report](size_t i) {
+    return static_cast<uint16_t>(report[i] | (report[i + 1] << 8));
+  };
+  const uint16_t buttons = word(2);
+  for (unsigned i = 0; i < 5; ++i) {
+    if (buttons & kFretButtons[i]) out.frets |= 1u << i;
+  }
+  out.up = (buttons & 1) != 0;
+  out.down = (buttons & 2) != 0;
+  out.left = (buttons & 4) != 0;
+  out.right = (buttons & 8) != 0;
+  out.start = (buttons & 0x10) != 0;
+  out.back = (buttons & 0x20) != 0;
+  // Guide and the auxiliary roll sensors have no gameplay binding.
+  out.xusb_axes = true;
+  out.whammy = static_cast<int16_t>(word(10));
+  out.tilt = static_cast<int16_t>(word(12));
+  return true;
+}
+
 }  // namespace
 
 const char* guitar_name(uint16_t vid, uint16_t pid) noexcept {
@@ -50,11 +75,17 @@ bool is_ps5_guitar(uint16_t vid, uint16_t pid) noexcept {
   return device && device->format == Format::PS5;
 }
 
+bool is_xplorer(uint16_t vid, uint16_t pid) noexcept {
+  const Device* device = find_device(vid, pid);
+  return device && device->format == Format::Xplorer;
+}
+
 bool decode_guitar(uint16_t vid, uint16_t pid, const uint8_t* report,
                    size_t length, GuitarState& out) noexcept {
   out = {};
   const Device* device = find_device(vid, pid);
   if (!device || !report) return false;
+  if (device->format == Format::Xplorer) return decode_xplorer(report, length, out);
   // A Bluetooth report can also arrive normalized to the 64-byte layout.
   if (length != 64 && !(device->format == Format::PS4Bluetooth && length == 78)) return false;
   if (report[0] != 0x01) return false;
@@ -87,7 +118,6 @@ bool decode_guitar(uint16_t vid, uint16_t pid, const uint8_t* report,
 GuitarPad to_xinput(const GuitarState& state) noexcept {
   GuitarPad pad;
   // rex/hid/pad.h button bits. GHWoR reads both banks as five strummed frets.
-  constexpr uint16_t kFretButtons[] = {0x1000, 0x2000, 0x8000, 0x4000, 0x0100};  // A B Y X LB
   const uint8_t held = state.frets | state.solo_frets;
   for (unsigned i = 0; i < 5; ++i) {
     if (held & (1u << i)) pad.buttons |= kFretButtons[i];
@@ -98,6 +128,11 @@ GuitarPad to_xinput(const GuitarState& state) noexcept {
   if (state.right) pad.buttons |= 0x08;
   if (state.start) pad.buttons |= 0x10;
   if (state.back || state.p1) pad.buttons |= 0x20;
+  if (state.xusb_axes) {
+    pad.thumb_rx = state.whammy;
+    pad.thumb_ry = state.tilt;
+    return pad;
+  }
   pad.thumb_rx = static_cast<int16_t>(state.whammy * 257 - 32768);
 
   // Match ReXGlue's CalibratedTilt with kPsDongleTilt. Reach full travel

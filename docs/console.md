@@ -1,6 +1,15 @@
 # Guitar Hero Warriors of Rock • Ultimate Edition 2.2.0 for PS5
 
-## PS5 homebrew v1.1.0
+## PS5 homebrew v1.1.0_Xplorer
+
+**Wired Xbox 360 Xplorer test** — Use `GHWoR-PS5-v1.1.0-native_Xplorer.zip` for the RedOctane Xplorer (`1430:4748`). This build uses the same app ID and saves as v1.1.0. Replace only the existing `PPSA98683` folder. Keep `/data/ghwor/` intact. To switch back, replace the app folder with the standard v1.1.0 copy.
+
+1. Close the separate diagnostic payload. Connect the wired Xplorer directly to the PS5 before launching the **Xplorer Test** tile.
+2. Hold **Triangle** on the DualSense during Disc Setup. Look for **XPLORER XBOX 360** and **RECEIVING** in Fret Test. Try all five frets, a chord, both strum directions, whammy, tilt, Back and Start. Fret Test works without an ISO.
+3. Hold **Start** on the guitar or **Options** on the DualSense for two seconds to exit. Press **Cross** on the DualSense to continue Disc Setup.
+4. Join **Quickplay+** with the guitar and play a song. Use the strum bar with the frets, **Back** or neck tilt for Star Power and **Start** to pause. The strum bar and D-pad share up and down. Guide has no gameplay action.
+
+The standalone diagnostic received live input on PS5. In-game play still needs a hardware test. If the guitar stays disconnected, note the exact Fret Test status and check the latest `/data/ghwor/logs/ghwor_*.log` for `[guitar` lines after starting the game.
 
 **Launch from the PS5 home screen.** This folder contains a native application, a built-in guitar test and an ISO installer. It requires an existing homebrew environment that supports directory-style applications, such as ShadowMountPlus. The release contains no disc images, original game executable, installed assets or song packs.
 
@@ -19,7 +28,7 @@ Extract the native ZIP on your computer. Choose **one** location for the app. Al
 2. Check that `eboot.bin`, `sce_sys` and `sce_module` are directly inside `PPSA98683`.
 3. On first install, copy `data/ghwor` into `/data/` **for either app location**. The empty file `UPLOAD ISOS HERE` keeps the `isos` folder visible during file-only transfers. The app also creates missing folders at startup.
 4. Place your own uncompressed Xbox 360 **Warriors of Rock** ISO in `/data/ghwor/isos/`. Keep a backup. You can close your file manager after transferring the files. The game reads them directly.
-5. Refresh the homebrew app list and launch **Guitar Hero: Warriors of Rock - Ultimate Edition** from its tile. Disc Setup checks the discs, installs the base game, imports supported songs and characters and starts the game offline. Keep the console on until setup finishes. Check the songs and characters before archiving the ISOs.
+5. Refresh the homebrew app list and launch **Guitar Hero: Warriors of Rock - Ultimate Edition (Xplorer Test)** from its tile. Disc Setup checks the discs, installs the base game, imports supported songs and characters and starts the game offline. Keep the console on until setup finishes. Check the songs and characters before archiving the ISOs.
 
 ```text
 /mnt/ext1/homebrew/PPSA98683/    M.2 example (internal uses /data/homebrew/PPSA98683/)
@@ -100,14 +109,15 @@ Choose **Guitar** or **Bass** in the lobby. The DualSense uses the Guitar Hero I
 
 **Menu prompts use Xbox buttons.** Use the D-pad to navigate. A means Cross (confirm), B means Circle (back), X means Square, and Y means Triangle. Start means Options and Back means a touchpad click. Once a song starts, Cross plays **orange**.
 
-A physical guitar uses its own fret buttons and strum bar. Use the whammy bar for sustains, tilt the neck or press Share / Create for Star Power, and press Options to pause.
+A PlayStation guitar uses its own fret buttons and strum bar. Use the whammy bar for sustains, tilt the neck or press Share / Create for Star Power, and press Options to pause.
 
 ### Supported guitars
 
-Use a **PlayStation** model in PS5 mode. Attach the USB receiver or a supported wired data cable before launch. PS4 mode is also recognized for the devices below.
+For a **PlayStation** model, start in PS5 mode. Attach the USB receiver or a supported wired data cable before launch. PS4 mode is also recognized for the devices below.
 
-| Guitar | Connection | Recognized PS5 USB IDs |
+| Guitar | Connection | Recognized USB IDs |
 | --- | --- | --- |
+| RedOctane Xplorer (Xbox 360 test) | Wired USB | `1430:4748` |
 | PDP / Turtle Beach RIFFMASTER | USB receiver | `0e6f:0249` |
 | CRKD Gibson SG | Wired / USB receiver | `3651:1600` / `3651:5600` |
 | CRKD Gibson SG 2026 | Wired / USB receiver | `3651:8600` / `3651:8610` |
@@ -115,7 +125,7 @@ Use a **PlayStation** model in PS5 mode. Attach the USB receiver or a supported 
 
 **Gibson SG 20th Anniversary** — Check the PlayStation version against the SG IDs above. The port recognizes both generations of SG reports. The anniversary edition still needs a physical test.
 
-**Testing status** — DualSense gameplay has been tested on PS5. Guitar support is experimental. The USB decoder has been tested with sample reports, and live guitar pairing, input timing and compatibility still need confirmation. The PS4 Mad Catz Stratocaster and PDP Jaguar have report decoders only. This build cannot pair Bluetooth guitars. Xbox and six-fret guitars are unsupported.
+**Testing status** — DualSense gameplay has been tested on PS5. Guitar support is experimental. The USB decoder has been tested with sample reports, and live guitar pairing, input timing and compatibility still need confirmation. The PS4 Mad Catz Stratocaster and PDP Jaguar have report decoders only. This build cannot pair Bluetooth guitars. The wired Xbox 360 Xplorer is the only Xbox model in this test. Xbox RIFFMASTER and six-fret guitars remain unsupported.
 
 **Test before installing a disc.** Hold **Triangle** on your DualSense during the opening screen for Fret Test. Look for `RECEIVING` and try every fret, the strum bar, whammy and tilt. Hold Options for two seconds to return. See [Fret Test](diagnostic.md), [guitar IDs and mappings](guitars.md) and [USB troubleshooting](usb.md).
 
@@ -153,7 +163,7 @@ Each user gets a folder under `/data/ghwor/userdata/profiles/`. Its name is the 
 - For missing content, check `logs/boot.log` for the disc name and the separate song and character results. If setup reports an incomplete pack, close the game and move only the affected pack to a backup location before retrying with the original ISO.
 - If the tile never appears, check folder nesting and refresh the homebrew app list. Do not launch the individual `eboot.bin` file.
 - If the disc is rejected, the required Xbox 360 base executable is 10,006,528 bytes with CRC32 `62201F03` and media ID `664C4807`. Setup checks the version automatically.
-- Check `/data/ghwor/logs/boot.log` after launch. If it is missing, look for `[GHWoR]` in klog. The first three messages should show `v1.1.0 native app entry`, `v1.1.0 CPU initialization complete` and `v1.1.0 native main reached` in that order. The boot log records the data folder check, the ISO count and each disc checked. Look for `Filesystem detail` if a file operation fails. See the [display notes](video.md). A failed optional import leaves the base game available.
+- Check `/data/ghwor/logs/boot.log` after launch. If it is missing, look for `[GHWoR]` in klog. The first three messages should show `v1.1.0_Xplorer native app entry`, `v1.1.0_Xplorer CPU initialization complete` and `v1.1.0_Xplorer native main reached` in that order. The boot log records the data folder check, the ISO count and each disc checked. Look for `Filesystem detail` if a file operation fails. See the [display notes](video.md). A failed optional import leaves the base game available.
 - If the game stops after profile loading, check the newest `/data/ghwor/logs/ghwor_*.log`. The line `PS5 guest memory: registered all views in the reserved range` confirms the address lookup and view registration succeeded. Look for `PS5 Vulkan pipeline workers started` to check graphics startup. A failed thread request now records its error number and requested stack size. Keep the installation and saves in place.
 
 - If a song plays while the screen stays on loading, check the newest game log for `[song sync]`, `[PS5 chart]` and `[CRASH]`. The `PS5 clock resolution` line in `boot.log` gives the console clock values. The usual tick ratio is 1/20. A recovered note means an old note left the buffer before the player update. The game resumes at the earliest note still available.

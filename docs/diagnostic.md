@@ -4,7 +4,13 @@ Hold Triangle on the DualSense while the app shows Disc Setup to open Fret Test.
 reader, guitar decoder and XInput conversion as the port. No game files are
 needed. The display is silent and shows one guitar at a time.
 
-## Try a guitar
+## Wired Xplorer test
+
+Plug the Xplorer into a PS5 USB port before launch. Close any standalone USB diagnostic first. Check for **XPLORER XBOX 360** and **RECEIVING**. Use the five main frets. The solo bank stays dark. Strum in each direction and verify one count per press. D-pad up and down also increment the strum counters.
+
+Whammy should read −32768 at rest. Small negative tilt readings are normal with the neck level. Raise it to move the tilt meter. **Back** lights Star Power and **Start** lights Start. Hold **Start** or DualSense **Options** for two seconds to leave. Press **Cross** on the DualSense to resume Disc Setup.
+
+## Try a PlayStation guitar
 
 1. Plug in a [supported guitar or receiver](guitars.md), select its PlayStation
    mode and power on the guitar. The top right should show the model and
@@ -34,7 +40,7 @@ from the PS5 menu. A receiver that keeps sending valid idle reports counts as co
 
 The host preview renders the same 1920 × 1080 panel with synthetic input.
 Run it without arguments for the state and drawing checks, or use
-`live`, `waiting` or `error` to write a PPM image.
+`live`, `xplorer`, `waiting` or `error` to write a PPM image.
 
 ```sh
 clang++ -std=c++23 -O2 -Iinclude -DGH_DIAGNOSTIC_PREVIEW \

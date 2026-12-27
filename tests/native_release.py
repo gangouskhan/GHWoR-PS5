@@ -13,7 +13,7 @@ from zipfile import ZipFile
 ROOT = Path(__file__).resolve().parents[1]
 APP = ROOT / "build/native"
 TITLE = "PPSA98683"
-ARCHIVE = ROOT / "dist/GHWoR-PS5-v1.1.0-native.zip"
+ARCHIVE = ROOT / "dist/GHWoR-PS5-v1.1.0-native_Xplorer.zip"
 
 
 def entry_and_code(path):
@@ -95,12 +95,14 @@ def validate():
         assert set(home.rglob("*")) == {home / "isos", marker}
         assert marker.stat().st_size == (ROOT / "deploy" / marker.relative_to(temp)).stat().st_size == 0
         param = json.loads((title / "sce_sys/param.json").read_text())
-        assert param["titleId"] == TITLE and param["contentVersion"] == "02.002.018"
+        assert param["titleId"] == TITLE and param["contentVersion"] == "02.002.019"
         assert param["downloadDataSize"] == 0
         assert not any((title / name).exists() for name in ("isos", "assets", "userdata", ".install", "logs"))
         binary = (title / "eboot.bin").read_bytes()
-        assert b"[GHWoR] v1.1.0 CPU initialization complete" in binary
-        assert b"[GHWoR] v1.1.0 native main reached" in binary
+        assert b"[GHWoR] v1.1.0_Xplorer CPU initialization complete" in binary
+        assert b"[GHWoR] v1.1.0_Xplorer native main reached" in binary
+        assert "Xplorer Test" in param["localizedParameters"]["en-US"]["titleName"]
+        assert b"Xplorer Xbox 360" in binary
         assert b"[PS5 stereo]" in binary
         assert b"[PS5 mixed audio]" in binary
         assert b"[PS5 Vorbis]" in binary and b"stream waits" in binary
@@ -158,7 +160,7 @@ def validate():
         for doc in (guide, (ROOT / "README.md").read_text()):
             for text in (f"/data/homebrew/{TITLE}/", f"/mnt/ext1/homebrew/{TITLE}/", "M.2", "/data/ghwor/isos/",
                          "DualSense controls", "L2", "L1", "R1", "R2", "Open bass note", "Star Power",
-                         "Supported guitars", "RIFFMASTER", "20th Anniversary", "3651:8610", "3958:5600",
+                         "Supported guitars", "Xplorer", "1430:4748", "RIFFMASTER", "20th Anniversary", "3651:8610", "3958:5600",
                          "Quickplay+", "World Tour", "Metallica", "Smash Hits", "Van Halen", "Guitar Hero 5",
                          "Band Hero", "Guitar Hero II | 74", "Legends of Rock | 73", "Aerosmith | 42 | 154",
                          "Smash Hits | 48 | 1", "Mario Greendale",

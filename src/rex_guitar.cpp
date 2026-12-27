@@ -118,7 +118,8 @@ class GuitarDriver final : public IInputDriver {
       auto& device = out.emplace_back();
       device.id = slot.id;
       device.name = guitar_name(slot.vid, slot.pid);
-      device.info.type = is_ps5_guitar(slot.vid, slot.pid) ? PadType::kPS5 : PadType::kPS4;
+      device.info.type = is_xplorer(slot.vid, slot.pid) ? PadType::kX360 :
+                         is_ps5_guitar(slot.vid, slot.pid) ? PadType::kPS5 : PadType::kPS4;
       device.info.vendor = device.identity.vendor = slot.vid;
       device.info.product = device.identity.product = slot.pid;
       device.whammy_bar = device.whammy_rests = true;
@@ -134,11 +135,12 @@ class GuitarDriver final : public IInputDriver {
 
   Result<PadCapabilities> GetDeviceCapabilities(PadDeviceID id) override {
     std::lock_guard lock(mutex_);
-    if (!find(id)) {
+    const auto* slot = find(id);
+    if (!slot) {
       return rex::Err<PadCapabilities>(ErrorCategory::kNotFound, "Guitar disconnected");
     }
     PadCapabilities caps;
-    caps.subtype = 6;
+    caps.subtype = is_xplorer(slot->vid, slot->pid) ? 7 : 6;
     caps.supported.buttons = kPadA | kPadB | kPadY | kPadX | kPadLeftShoulder |
                              kPadDPadUp | kPadDPadDown | kPadDPadLeft | kPadDPadRight |
                              kPadStart | kPadBack;

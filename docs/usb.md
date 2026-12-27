@@ -9,6 +9,7 @@ Bluetooth pairing is outside this USB backend.
 | --- | --- |
 | No supported USB guitar | The receiver is absent, hidden, or has an unknown ID. Check the receiver and mode selector. |
 | Discovery, directory, or config error | The application could not access a device description. The number is the system error code. |
+| No unique XUSB input | The wired Xplorer does not expose the expected subtype 7 guitar interface and 32-byte endpoint. |
 | No unique HID input | The configuration lacks a single eligible guitar input endpoint. |
 | Input open error 13 | The application does not have permission to read the endpoint. |
 | Waiting for input | The endpoint opened. Check pairing and guitar power. |
@@ -17,10 +18,12 @@ Bluetooth pairing is outside this USB backend.
 
 ## How it works
 
-The reader opens `/dev/ugenB.A` read-only and requests the cached device
+The reader opens `/dev/ugenB.A` or its numbered equivalent `/dev/usb/B.A.0` read-only and requests the cached device
 descriptor. For a recognized guitar it reads the active configuration through
 [the SDK's USB ioctls](https://github.com/ps5-payload-dev/sdk/blob/master/include/freebsd/dev/usb/usb_ioctl.h).
-It selects a non-boot HID interrupt IN endpoint from the
+For the Xplorer, the app selects interface 0, alternate 0, class `ff/5d/01`, XUSB subtype 7 and interrupt IN `81`. The 32-byte endpoint delivers 20-byte input reports. Other interfaces are ignored. The app uses the same nonblocking endpoint reader that worked during the PS5 diagnostic.
+
+For PlayStation guitars, it selects a non-boot HID interrupt IN endpoint from the
 [USB configuration and interface descriptors](https://www.usb.org/document-library/usb-20-specification),
 then opens only that endpoint under `/dev/usb/B.A.E` for nonblocking reads.
 There is no driver detachment, change to permissions, or device output.

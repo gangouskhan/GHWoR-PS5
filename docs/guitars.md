@@ -1,4 +1,14 @@
-# PlayStation guitar input
+# USB guitar input
+
+## Wired Xbox 360 Xplorer test
+
+Connect the wired RedOctane Xplorer (`1430:4748`) directly before opening the app. The game uses the first XUSB interface and presents the guitar to ReXGlue as an Xbox 360 alternate guitar (subtype 7). The physical strum bar and D-pad up and down share input signals. Press **Start** to pause and **Back** or tilt the neck for Star Power. Guide and the auxiliary roll readings have no gameplay assignment.
+
+The 20-byte report begins with `00 14`. The button word starts at byte 2. Whammy and tilt are signed little-endian values at bytes 10 and 12. Both axes go to the game at full precision. Whammy rests at −32768. The tilt meter shows zero for a negative reading and reaches 100% at +32767. The app ignores the short startup messages.
+
+A PS5 diagnostic capture confirmed all five frets, strums, chords, whammy, movement and menu buttons. The new decoder was checked against the saved samples. In-game performance still needs a console test.
+
+## PlayStation guitars
 
 Use the PlayStation model of the guitar with its paired receiver or, for a wired instrument, a data cable. Start in PS5 mode. If switching to PS4 mode, reconnect the receiver so the console sees its new product ID.
 
@@ -21,7 +31,7 @@ CRKD lists a [Black 20th Anniversary PlayStation edition](https://crkd.gg/produc
 
 ### Other connections
 
-The Stratocaster and Jaguar normally connect by Bluetooth. The decoder can read their reports if supplied, but a USB reader alone cannot pair or read a Bluetooth guitar. Xbox, keyboard emulation, six-fret guitars, and other device IDs use different protocols.
+The Stratocaster and Jaguar normally connect by Bluetooth. The decoder can read their reports if supplied, but a USB reader alone cannot pair or read a Bluetooth guitar. Other Xbox devices, keyboard emulation, six-fret guitars, and other device IDs use different protocols.
 
 ## Controls
 
@@ -40,7 +50,7 @@ Solo and upper frets combine into one chord. Each fret still needs a strum where
 
 ## ReXGlue integration
 
-The `rexhid-guitar` module registers the `guitar` driver. With `hid.drivers = "guitar,prospero"`, ReXGlue enumerates the guitar before the DualSense at startup when both already have samples. The driver presents up to four separate USB guitars as subtype 6, each with its own whammy rest value. It uses the bus and device address to keep two identical receivers separate. The game decides how many players can join each mode. GHWoR therefore keeps physical strum inputs even when its ordinary controller layout uses automatic strumming.
+The `rexhid-guitar` module registers the `guitar` driver. With `hid.drivers = "guitar,prospero"`, ReXGlue enumerates the guitar before the DualSense at startup when both already have samples. The driver presents up to four separate USB guitars as subtype 6 for PlayStation or subtype 7 for Xplorer, each with its own whammy rest value. It uses the bus and device address to keep two identical receivers separate. The game decides how many players can join each mode. GHWoR therefore keeps physical strum inputs even when its ordinary controller layout uses automatic strumming.
 
 At startup, opened receivers get up to 24 ms for their first report before player assignment. The driver then reads USB on a worker thread, sleeping 1 ms between batches while connected. It preserves brief presses for at least 17 ms to cover a 60 Hz game read and records rising edges for ReXGlue’s menu handling. An opposite strum cancels the previous direction immediately. Disconnecting clears held controls and pending presses. Reconnecting assigns a fresh device ID.
 
@@ -54,7 +64,7 @@ g++ -std=c++23 -pthread -Iinclude -Idependencies/runtime/include -Ibuild/ps5/rex
 
 ## Report format and checks
 
-`decode_guitar` accepts one 64-byte HID input report with report ID `01` at offset 0. For the two Bluetooth models it also accepts a 78-byte report with the same prefix. Unknown IDs, unexpected lengths and other report types return false and clear the output state.
+For PlayStation guitars, `decode_guitar` accepts one 64-byte HID input report with report ID `01` at offset 0. For the two Bluetooth models it also accepts a 78-byte report with the same prefix. Unknown IDs, unexpected lengths and other report types return false and clear the output state.
 
 | Zero-based byte | PS5 | PS4 |
 | --- | --- | --- |

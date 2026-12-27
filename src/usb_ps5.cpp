@@ -9,6 +9,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
+#include <string.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -46,19 +47,27 @@ UsbGuitar::~UsbGuitar() {
 // Only called for device IDs in guitar.cpp. The active descriptor is cached
 // by ugen. Never issue control transfers or take an interface from its driver.
 int UsbGuitar::open_input(int control, unsigned bus, unsigned address) noexcept {
+  const bool xplorer = is_xplorer(vid_, pid_);
   uint8_t config[4096]{};
   usb_gen_descriptor request{};
   request.ugd_data = config;
   request.ugd_maxlen = sizeof(config);
   request.ugd_config_index = USB_UNCONFIG_INDEX;
+  if (xplorer) {
+    // Use the active index as in the console capture. This is read-only.
+    int index = -1;
+    if (ioctl(control, USB_GET_CONFIG, &index) == 0 && index >= 0 && index < USB_UNCONFIG_INDEX)
+      request.ugd_config_index = static_cast<uint8_t>(index);
+  }
   if (ioctl(control, USB_GET_FULL_DESC, &request) != 0) {
     snprintf(status_, sizeof(status_), "USB %04x:%04x config error %d", vid_, pid_, errno);
     return -1;
   }
-  const unsigned endpoint = request.ugd_actlen <= sizeof(config)
-      ? usb_detail::guitar_endpoint(config, request.ugd_actlen) : 0;
+  const auto parse = xplorer ? usb_detail::xplorer_endpoint : usb_detail::guitar_endpoint;
+  const unsigned endpoint = request.ugd_actlen <= sizeof(config) ? parse(config, request.ugd_actlen) : 0;
   if (!endpoint) {
-    snprintf(status_, sizeof(status_), "USB %04x:%04x no unique HID input", vid_, pid_);
+    snprintf(status_, sizeof(status_), "USB %04x:%04x no unique %s input",
+             vid_, pid_, xplorer ? "XUSB" : "HID");
     return -1;
   }
   char path[48];
@@ -76,47 +85,61 @@ int UsbGuitar::open_input(int control, unsigned bus, unsigned address) noexcept 
     snprintf(status_, sizeof(status_), "USB %04x:%04x input ID unavailable", vid_, pid_);
     return -1;
   }
-  int allow_short = 1;  // file-local receive option, for endpoints larger than 64 bytes
+  int allow_short = 1;  // A guitar's input can be shorter than its endpoint size.
   ioctl(input, USB_SET_RX_SHORT_XFER, &allow_short);
+  read_size_ = xplorer ? usb_detail::kXplorerPacket : usb_detail::kReportSize;
   snprintf(status_, sizeof(status_), "USB %04x:%04x waiting for input", vid_, pid_);
   return input;
 }
 
 void UsbGuitar::scan(std::span<const uint16_t> claimed) noexcept {
-  DIR* devices = opendir("/dev");
-  if (!devices) {
-    snprintf(status_, sizeof(status_), "USB directory error %d", errno);
-    return;
-  }
   bool found = false;
   int error = 0;
-  while (const dirent* entry = readdir(devices)) {
-    unsigned bus, address;
-    char extra;
-    if (sscanf(entry->d_name, "ugen%3u.%3u%c", &bus, &address, &extra) != 2 ||
-        bus > 255 || address < 2 || address > 127) continue;
-    const uint16_t location = static_cast<uint16_t>((bus << 8) | address);
-    if (std::find(claimed.begin(), claimed.end(), location) != claimed.end()) continue;
-    char path[40];
-    snprintf(path, sizeof(path), "/dev/ugen%u.%u", bus, address);
-    const int control = open(path, kReadFlags);
-    if (control < 0) {
-      if (errno == EACCES || errno == EPERM) error = errno;
+  // The diagnostic checks both names for endpoint zero. Some PS5 setups
+  // expose only the numbered nodes. Probe each physical address once.
+  uint8_t seen[256][16]{};
+  for (bool alias : {true, false}) {
+    DIR* devices = opendir(alias ? "/dev" : "/dev/usb");
+    if (!devices) {
+      if (alias) error = errno;
       continue;
     }
-    if (!identify(control, vid_, pid_)) {
-      error = errno;
-    } else if (guitar_name(vid_, pid_)) {
-      found = true;
-      fd_ = open_input(control, bus, address);
+    while (const dirent* entry = readdir(devices)) {
+      unsigned bus, address;
+      if (sscanf(entry->d_name, alias ? "ugen%3u.%3u" : "%3u.%3u", &bus, &address) != 2 ||
+          bus > 255 || address < 2 || address > 127) continue;
+      char name[32], path[48];
+      snprintf(name, sizeof(name), alias ? "ugen%u.%u" : "%u.%u.0", bus, address);
+      if (strcmp(entry->d_name, name) != 0) continue;
+      const uint16_t location = static_cast<uint16_t>((bus << 8) | address);
+      if (std::find(claimed.begin(), claimed.end(), location) != claimed.end()) continue;
+      auto& byte = seen[bus][address / 8];
+      const auto mask = 1u << (address % 8);
+      if (byte & mask) continue;
+      snprintf(path, sizeof(path), alias ? "/dev/%s" : "/dev/usb/%s", name);
+      const int control = open(path, kReadFlags);
+      if (control < 0) {
+        if (errno == EACCES || errno == EPERM) error = errno;
+        continue;
+      }
+      if (!identify(control, vid_, pid_)) {
+        error = errno;
+      } else {
+        byte |= mask;
+        if (guitar_name(vid_, pid_)) {
+          found = true;
+          fd_ = open_input(control, bus, address);
+        }
+      }
+      close(control);
+      if (fd_ >= 0) {
+        location_ = location;
+        break;
+      }
     }
-    close(control);
-    if (fd_ >= 0) {
-      location_ = location;
-      break;
-    }
+    closedir(devices);
+    if (fd_ >= 0) break;
   }
-  closedir(devices);
   if (found) return;
   if (error) {
     snprintf(status_, sizeof(status_), "USB discovery incomplete (error %d)", error);
@@ -135,7 +158,13 @@ bool UsbGuitar::poll(UsbReport& report, std::span<const uint16_t> claimed) noexc
     if (fd_ < 0) return false;
   }
   // Read a single report to preserve rapid up/down edges in the receive FIFO.
-  const ssize_t count = read(fd_, report.data, usb_detail::kReportSize);
+  ssize_t count = read(fd_, report.data, read_size_);
+  // Drain at most the four short status packets seen at Xplorer startup.
+  // Never consume a second gameplay sample in the same poll.
+  for (int i = 0; i < 4 && count == 3 && read_size_ == usb_detail::kXplorerPacket &&
+       report.data[0] != 0; ++i) {
+    count = read(fd_, report.data, read_size_);
+  }
   if (count > 0) {
     report.vid = vid_;
     report.pid = pid_;

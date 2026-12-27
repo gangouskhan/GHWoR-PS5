@@ -11,6 +11,7 @@
 #include <cstdio>
 #include <cstring>
 #include <ctime>
+#include "fixture/xplorer.h"
 
 static unsigned long now_ms_test = 500;
 static int clock_gettime_test(int clock_id, timespec* t) {
@@ -20,25 +21,36 @@ static int clock_gettime_test(int clock_id, timespec* t) {
   return 0;
 }
 
-enum class Device { Actual, Other, Busy, DirectoryError, Mismatch };
+enum class Device { Actual, Other, Busy, DirectoryError, Mismatch, Xplorer, NumberedOnly };
 static Device device = Device::Actual;
+static bool numbered = false;
+static unsigned startup = 0;
+static bool xbox() { return device == Device::Xplorer || device == Device::NumberedOnly; }
 enum class Transfer { Valid, Invalid, Again, Intr, Eof, Failed };
 static Transfer transfer = Transfer::Valid;
 static int opened = 0, index_entry = 0, enumerated = 0, id_reads = 0,
            cfg_reads = 0, in_reads = 0;
 DIR* opendir_test(const char* n) {
-  assert(!strcmp(n, "/dev"));
+  numbered = !strcmp(n, "/dev/usb");
+  assert(numbered || !strcmp(n, "/dev"));
   if (device == Device::DirectoryError) {
     errno = EPERM;
     return nullptr;
   }
   index_entry = 0;
-  ++enumerated;
+  if (!numbered) ++enumerated;
   return reinterpret_cast<DIR*>(&index_entry);
 }
 int closedir_test(DIR*) { return 0; }
 dirent* readdir_test(DIR*) {
   static dirent entry;
+  if (numbered) {
+    static const char* nodes[] = {"1.2.1", "1.2.02", "1.2", "1.2.0x", "1.2.0"};
+    if (index_entry == 5) return nullptr;
+    strcpy(entry.d_name, nodes[index_entry++]);
+    return &entry;
+  }
+  if (device == Device::NumberedOnly) return nullptr;
   static const char* names[] = {".",        "..",        "uhid0",
                                 "ugen1.1",  "ugen1.255", "ugen1.2.3",
                                 "ugen-1.3", "ugen1.2"};
@@ -48,7 +60,8 @@ dirent* readdir_test(DIR*) {
 }
 int open_test(const char* path, int flags) {
   assert(flags == (O_RDONLY | O_NONBLOCK));
-  if (!strcmp(path, "/dev/ugen1.2")) {
+  if (!strcmp(path, "/dev/ugen1.2") || !strcmp(path, "/dev/usb/1.2.0")) {
+    assert(numbered == (device == Device::NumberedOnly));
     ++opened;
     id_reads = 0;
     return 23;
@@ -79,8 +92,19 @@ int ioctl_test(int fd, int req, void* ptr) {
     dd.idVendor[1] = 0x0e;
     dd.idProduct[0] = 0x49;
     dd.idProduct[1] = 0x02;
+    if (xbox()) {
+      dd.idVendor[0] = 0x30;
+      dd.idVendor[1] = 0x14;
+      dd.idProduct[0] = 0x48;
+      dd.idProduct[1] = 0x47;
+    }
     if (device == Device::Other || (device == Device::Mismatch && id_reads > 1))
       dd.idVendor[0] = 0;
+    return 0;
+  }
+  if (req == USB_GET_CONFIG) {
+    assert(xbox() && fd == 23);
+    *static_cast<int*>(ptr) = 0;
     return 0;
   }
   if (req == USB_GET_FULL_DESC) {
@@ -88,6 +112,12 @@ int ioctl_test(int fd, int req, void* ptr) {
     ++cfg_reads;
     assert(fd == 23);
     auto& gd = *static_cast<usb_gen_descriptor*>(ptr);
+    if (xbox()) {
+      assert(gd.ugd_maxlen >= sizeof(xplorer_config) && gd.ugd_config_index == 0);
+      memcpy(gd.ugd_data, xplorer_config, sizeof(xplorer_config));
+      gd.ugd_actlen = sizeof(xplorer_config);
+      return 0;
+    }
     const uint8_t cfg[]{9, 2, 25, 0, 1, 1, 0, 0x80, 50, 9,  4, 3, 0,
                         1, 3, 0,  0, 0, 7, 5, 0x81, 3,  64, 0, 1};
     assert(gd.ugd_maxlen >= sizeof(cfg));
@@ -101,7 +131,7 @@ int ioctl_test(int fd, int req, void* ptr) {
   return 0;
 }
 ssize_t read_test(int fd, void* p, size_t length) {
-  assert(fd == 24 && length == 64 && device == Device::Actual);
+  assert(fd == 24 && (xbox() ? length == 32 : (length == 64 && device == Device::Actual)));
   ++in_reads;
   if (transfer == Transfer::Again) {
     errno = EAGAIN;
@@ -120,6 +150,18 @@ ssize_t read_test(int fd, void* p, size_t length) {
   }
   auto data = static_cast<uint8_t*>(p);
   memset(data, 0, length);
+  if (xbox()) {
+    if (startup < 4) {
+      constexpr uint8_t ids[] = {1, 2, 3, 8};
+      data[0] = ids[startup++];
+      return 3;
+    }
+    data[1] = transfer == Transfer::Valid ? 20 : 19;
+    data[2] = 2;
+    data[3] = 0xb0;
+    data[11] = 0x80;
+    return 20;
+  }
   data[0] = transfer == Transfer::Valid ? 0x01 : 0x07;
   data[8] = 0x0f;
   data[43] = 0x0b;
@@ -189,6 +231,27 @@ int main() {
     transfer = Transfer::Valid;
     now_ms_test += 1000;
     assert(u.poll(r) && u.connected() && opened == 1);
+  }
+  assert(opened == 0);
+  for (auto kind : {Device::Xplorer, Device::NumberedOnly}) {
+    device = kind;
+    startup = 0;
+    gh::UsbGuitar guitar;
+    gh::UsbReport r;
+    const int before = in_reads;
+    transfer = Transfer::Valid;
+    assert(guitar.poll(r) && guitar.connected() && in_reads == before + 5);
+    assert(guitar.location() == 0x0102 && r.size == 20 && r.vid == 0x1430 && r.pid == 0x4748);
+    gh::GuitarState state;
+    assert(gh::decode_guitar(r.vid, r.pid, r.data, r.size, state));
+    assert(state.frets == 7 && state.down && state.whammy == -32768);
+    transfer = Transfer::Invalid;
+    assert(!guitar.poll(r) && guitar.connected());
+    transfer = Transfer::Eof;
+    assert(!guitar.poll(r) && !guitar.connected() && !guitar.location() && opened == 0);
+    now_ms_test += 1000;
+    transfer = Transfer::Valid;
+    assert(guitar.poll(r) && guitar.connected() && opened == 1);
   }
   assert(opened == 0);
   puts("mocked PS5 driver passed");

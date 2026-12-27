@@ -6,20 +6,24 @@ An unofficial native PS5 homebrew port of [Gustavo Garcia and the GHWoR team's U
 
 **[Download v1.1.0 for PS5](https://github.com/gangouskhan/GHWoR-PS5/releases/download/v1.1.0/GHWoR-PS5-v1.1.0-native.zip)** · [Release notes](https://github.com/gangouskhan/GHWoR-PS5/releases/tag/v1.1.0) · [Installation guide](docs/console.md) · [Troubleshooting](docs/console.md#storage-and-troubleshooting)
 
-## Guitar Setup RC1 needs PS5 testers
+## Guitar Setup RC2 needs PS5 testers
 
-**Guitar support requires testing on a PS5.** Please try a PlayStation RIFFMASTER, CRKD Gibson SG (including the 20th Anniversary edition), Kramer or wired Xbox 360 Xplorer. A successful registration and a song played in Quickplay+ are both useful results. Please share your guitar log even if everything works.
+**Guitar support requires testing on a PS5.** RC2 adds the **CRKD Gibson Les Paul Blueberry Burst Pro (multi-platform)**. We also welcome logs for the PlayStation RIFFMASTER, Gibson SG (including the 20th Anniversary edition), Kramer and wired Xbox 360 Xplorer. Stable v1.1.0 remains available above.
 
-[Download the RC1 native ZIP](https://github.com/gangouskhan/GHWoR-PS5/releases/download/v1.1.1-rc1/GHWoR-PS5-v1.1.1-rc1-native.zip) · [Release notes](https://github.com/gangouskhan/GHWoR-PS5/releases/tag/v1.1.1-rc1) · [Full registration guide](https://github.com/gangouskhan/GHWoR-PS5/blob/v1.1.1-rc1/README.md#register-a-guitar)
+[Download the RC2 native ZIP](https://github.com/gangouskhan/GHWoR-PS5/releases/download/v1.1.1-rc2/GHWoR-PS5-v1.1.1-rc2-native.zip) · [Release notes](https://github.com/gangouskhan/GHWoR-PS5/releases/tag/v1.1.1-rc2) · [Full registration guide](https://github.com/gangouskhan/GHWoR-PS5/blob/v1.1.1-rc2/README.md#register-a-guitar)
 
-For this test, replace only the `PPSA98683` app folder in its current location. Keep `/data/ghwor/` intact. Connect one guitar and launch **Guitar Setup RC1** from the game tile. After Disc Setup and the profile screen, press **Triangle** at **Connect a guitar**. Follow the prompts and press **Cross** to save. The earlier Fret Test cannot create a registration log.
+If you already have the game, replace only the `PPSA98683` app folder in its current location. Keep `/data/ghwor/` intact. Launch **Guitar Setup RC2** from the game tile.
+
+**Multi-platform Les Paul** — Set the slider to **P3** and use **dial 1**. Connect a wired USB data cable first. RC2 recognizes this mode as **Guitar Hero P3** (`12ba:0100`). RC1 skips this USB ID. To test the paired 2.4 GHz receiver, save the wired log first and repeat with only the receiver connected.
+
+After Disc Setup and the profile screen, press **Triangle** at **Connect a guitar** or **Confirm your guitar**. Follow the prompts. At **Review controls** on the Les Paul, tap **Start** and **Select** separately and note what changes for Pause and Star button. Press **Cross** on the DualSense to save. The earlier Fret Test cannot create a registration log.
 
 ### Share your guitar log on GitHub
 
 1. Complete registration and try a song in **Quickplay+**. If setup stalls, **hold Options on the DualSense for two seconds** to finish the report and keep your previous settings.
 2. Close the game and use your PS5 file manager to copy `/data/ghwor/logs/guitar-registration.log` to your computer. If the problem appears when you reopen the game, also copy `/data/ghwor/logs/guitar-reconnect.log` from that launch.
 3. Review the files for personal information. Open a matching issue or [create a GitHub issue](https://github.com/gangouskhan/GHWoR-PS5/issues/new). Drag the log into the comment box and wait for the upload to finish. If GitHub rejects the extension, rename the copy to `guitar-registration.txt`.
-4. Include **v1.1.1-rc1**, PS5 firmware, exact guitar model, PS5 or PS4 mode if applicable, cable or receiver, and front or rear USB port. Say which checks passed, how the guitar played in a song and whether it reconnected. For a failed check, say what you pressed and what the screen showed. Submit the issue or comment.
+4. Include **v1.1.1-rc2**, PS5 firmware, exact guitar model, mode (for example P3, dial 1), cable or receiver, and front or rear USB port. Say which checks passed, how the guitar played in a song and whether it reconnected. For a failed check, say what you pressed and what the screen showed. Submit the issue or comment.
 
 Only the guitar logs are needed. Nothing is uploaded automatically. Keep your full boot and game logs, saves, ISOs and game files private.
 

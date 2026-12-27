@@ -28,8 +28,12 @@ namespace {
 uint64_t clock_us = 1000000;
 int services = 0, open_handles = 0;
 constexpr int primary = 123456712, secondary = 123456713;
-enum class Mode { buttons, instrument, special, usb, xbox, cancelled, different, idle, reconnect, quick, skip, timeout };
+enum class Mode { buttons, instrument, special, usb, xbox, cancelled, different, idle, reconnect,
+                  quick, skip, timeout, p3, p3resume, p3denied, p3short };
 Mode mode;
+bool p3() {
+  return mode == Mode::p3 || mode == Mode::p3resume || mode == Mode::p3denied || mode == Mode::p3short;
+}
 uint32_t gameplay_buttons = 0;
 bool gameplay = false, unplugged = false, overlay = false, pad_as_guitar = false;
 bool special_port = false;
@@ -39,7 +43,7 @@ int ms() { return int(clock_us/1000) - 1000; }
 bool between(int a, int b) { return ms() >= a && ms() < b; }
 uint32_t action() {
   if (gameplay) return gameplay_buttons;
-  if (mode == Mode::reconnect || mode == Mode::idle) return 0;
+  if (mode == Mode::reconnect || mode == Mode::idle || mode == Mode::p3resume) return 0;
   if (mode == Mode::quick) {
     if (between(100,150)) return 0x4000;  // green alone must not dismiss the prompt
     if (between(150,200)) return 0x4400;
@@ -48,17 +52,18 @@ uint32_t action() {
   if (mode == Mode::cancelled || mode == Mode::skip || mode == Mode::timeout) return 0;
   constexpr unsigned sequence[] = {0x4000,0x2000,0x1000,0x8000,0x400,0x10,0x40,0x6040};
   if (between(400,1200) && ms()%100 < 55) return sequence[(ms()-400)/100];
-  if (between(1650,1710)) return 4;
-  if (between(1780,1820)) return 8;
+  if (between(1650,1710)) return 8;
+  if (between(1780,1820)) return 4;
   return 0;
 }
 uint32_t owner_buttons() {
   if (gameplay) return 0;
-  if (mode == Mode::idle || mode == Mode::quick || mode == Mode::reconnect) return 0;
+  if (mode == Mode::idle || mode == Mode::quick || mode == Mode::reconnect || mode == Mode::p3resume) return 0;
   if (mode == Mode::skip) return between(100,180) ? 0x4000 : 0;
   if (between(100,200)) return 0x1000;
   if (mode == Mode::different && between(500,560)) return 0x2000;
-  if ((mode == Mode::cancelled || mode == Mode::different) && ms() >= 1950) return 8;
+  if ((mode == Mode::cancelled || mode == Mode::different ||
+       mode == Mode::p3denied || mode == Mode::p3short) && ms() >= 1950) return 8;
   if (between(2000,2150)) return 0x4000;
   return 0;
 }
@@ -106,7 +111,7 @@ int scePadReadState(int handle, void* raw) {
   d[0x4c/4] = (guitar && unplugged) ? 0 : 1;
   d[0x68/4] = generation;
   d[0x50/4] = uint32_t(clock_us);
-  d[0] = handle == 20 ? owner_buttons() : (mode == Mode::xbox || !guitar ? 0 : action());
+  d[0] = handle == 20 ? owner_buttons() : (mode == Mode::xbox || p3() || !guitar ? 0 : action());
   if (handle == 21 && mode == Mode::different && between(500,560)) d[0] = 0;
   if (guitar && overlay) d[0] |= 0x80000000u;
   return 0;
@@ -149,10 +154,14 @@ UsbRoute UsbGuitar::route() const noexcept { return UsbRoute::fs; }
 bool UsbGuitar::poll(UsbReport& out, std::span<const uint16_t> claimed) noexcept {
   out = {};
   const bool xbox = mode == Mode::xbox;
-  detected_vid_ = xbox ? 0x1430 : 0x0e6f;
-  detected_pid_ = xbox ? 0x4748 : 0x0249;
+  detected_vid_ = p3() ? 0x12ba : xbox ? 0x1430 : 0x0e6f;
+  detected_pid_ = p3() ? 0x0100 : xbox ? 0x4748 : 0x0249;
   detected_location_ = 0x102;
-  if (mode != Mode::usb && !xbox) {
+  if (mode == Mode::p3short) {
+    rejected_length_ = 26;
+    return false;
+  }
+  if (mode != Mode::usb && !xbox && (!p3() || mode == Mode::p3denied)) {
     access_denied_ = true;
     if (mode == Mode::timeout)
       std::snprintf(status_, sizeof(status_), "flapping reader %d", ms() / 100);
@@ -166,7 +175,17 @@ bool UsbGuitar::poll(UsbReport& out, std::span<const uint16_t> claimed) noexcept
   connected_ = yield_reader_ = true;
   out.vid = detected_vid_; out.pid = detected_pid_;
   auto a = from_pad(action());
-  if (xbox) {
+  if (p3()) {
+    out.size = 27;
+    out.data[0] = ((a.frets & 3) << 1) | ((a.frets & 4) >> 2) | (a.frets & 24);
+    out.data[1] = (a.start ? 0x0a : 0) | (a.p1 ? 1 : 0);
+    out.data[2] = a.up ? 0 : a.down ? 4 : 8;
+    out.data[5] = bar() == 240 ? 255 : 128;
+    const int x = tilt() > 100 ? 380 : 500;
+    if (x == 380) out.data[0] |= 0x20;
+    out.data[19] = x & 255;
+    out.data[20] = x >> 8;
+  } else if (xbox) {
     out.size = 20; out.data[1] = 20;
     const auto buttons = to_xinput(a).buttons;
     out.data[2] = buttons & 255; out.data[3] = buttons >> 8;
@@ -201,6 +220,7 @@ void run_driver() {
   std::vector<PadDevice> devices;
   driver.EnumerateDevices(devices);
   assert(devices.size() == 1);
+  if (p3()) assert(devices.front().info.type == PadType::kPS3);
   auto id = devices.front().id;
   auto caps = driver.GetDeviceCapabilities(id);
   assert(caps && caps->subtype == (mode == Mode::xbox ? 7 : 6));
@@ -237,14 +257,14 @@ int main() {
   run(p, Mode::skip, false);
   assert(!registered_pad() && !registered_usb() && !reviewed && !services);
   assert(load(p.root).method == Method::none);
-  for (auto m : {Mode::buttons, Mode::instrument, Mode::special, Mode::usb, Mode::xbox}) {
+  for (auto m : {Mode::buttons, Mode::instrument, Mode::special, Mode::usb, Mode::p3, Mode::xbox}) {
     run(p, m, m == Mode::instrument || m == Mode::special);
     assert(reviewed && saved_panel);
     auto config = load(p.root);
     const Method method = m == Mode::buttons ? Method::buttons :
                           (m == Mode::instrument || m == Mode::special) ? Method::instrument : Method::fs;
     assert(config.method == method && config.bar == (m != Mode::buttons) && config.tilt == config.bar);
-    assert(gh_guitar_user(secondary) == (m != Mode::xbox && m != Mode::special));
+    assert(gh_guitar_user(secondary) == (m != Mode::xbox && m != Mode::special && m != Mode::p3));
     assert(registered_pad() == config.native());
     assert(bool(registered_usb()) != registered_pad());
     if (config.native()) {
@@ -281,6 +301,20 @@ int main() {
     assert(log.find("observed_mean_gap_us=") != std::string::npos);
     assert(log.find("frets_seen=GRYBO solo_seen=----- strum_up=1 strum_down=1") != std::string::npos);
     assert(log.find("PrivateName") == std::string::npos && log.find("12345671") == std::string::npos);
+    if (m == Mode::p3) {
+      assert(config.vid == 0x12ba && config.pid == 0x0100);
+      assert(log.find("P3 12ba:0100 detected expected_bytes=27") != std::string::npos);
+      assert(log.find("P3 whammy_raw=128..255 accel_x=380..500 tilt_flag=1 "
+                      "start_seen=1 select_seen=1 other_menu_bits=8") != std::string::npos);
+#ifdef GH_REGISTERED_TEST
+      assert(log.find("gameplay USB receiving") != std::string::npos);
+#endif
+      run(p, Mode::p3resume, false);
+      assert(registered_usb() && !reviewed && !saved_panel);
+      assert(log == file("guitar-registration.log"));
+      assert(file("guitar-reconnect.log").find("saved reader confirmed") != std::string::npos);
+      release();
+    } else assert(log.find("P3 12ba:0100") == std::string::npos);
     if (m == Mode::special) {
       assert(log.find("source=4 port=2") != std::string::npos);
       assert(log.find("selected source=4 method=PS5 guitar") != std::string::npos);
@@ -298,6 +332,14 @@ int main() {
     assert(!services && !open_handles);
   }
   const auto existing = file("settings/guitar.cfg");
+  for (auto m : {Mode::p3denied, Mode::p3short}) {
+    run(p, m, false);
+    assert(!registered_usb() && !reviewed && !saved_panel && file("settings/guitar.cfg") == existing);
+    const auto log = file("guitar-registration.log");
+    assert(log.find("P3 12ba:0100 valid_reports=0") != std::string::npos);
+    assert(log.find(m == Mode::p3denied ? "direct=13" : "P3 rejected_bytes=26") != std::string::npos);
+    assert(log.find("whammy_raw=") == std::string::npos);
+  }
   run(p, Mode::different, false);
   assert(!saved_panel && !reviewed && file("settings/guitar.cfg") == existing);
   assert(file("guitar-registration.log").find("cancelled") != std::string::npos);

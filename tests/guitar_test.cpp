@@ -3,6 +3,8 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
+#include <initializer_list>
 
 namespace {
 
@@ -84,6 +86,68 @@ void test_ps4() {
   CHECK(gh::to_xinput(state).buttons == 0xf100);
   CHECK(gh::decode_guitar(0x0e6f, 0x0173, report, sizeof report, state));
   CHECK(gh::to_xinput(state).buttons == 0xf100);
+}
+
+void test_p3() {
+  constexpr uint16_t vid = 0x12ba, pid = 0x0100;
+  CHECK(gh::is_p3_guitar(vid, pid) && !gh::is_ps5_guitar(vid, pid));
+  CHECK(!std::strcmp(gh::guitar_name(vid, pid), "Guitar Hero P3"));
+  CHECK(!gh::guitar_name(vid, 0x0200) && !gh::is_p3_guitar(0x0e6f, 0x0249));
+  gh::GuitarState state;
+  uint8_t data[64] = {};
+  auto read = [&] { CHECK(gh::decode_guitar(vid, pid, data, 27, state)); };
+  data[2] = 8;
+  data[5] = 128;
+  constexpr uint8_t masks[] = {2, 4, 1, 8, 16};
+  constexpr uint16_t colors[] = {0x1000, 0x2000, 0x8000, 0x4000, 0x0100};
+  for (unsigned chord = 0; chord < 32; ++chord) {
+    data[0] = 0;
+    uint16_t expected = 0;
+    for (unsigned i = 0; i < 5; ++i) {
+      if (!(chord & (1u << i))) continue;
+      data[0] |= masks[i];
+      expected |= colors[i];
+    }
+    read();
+    CHECK(state.frets == chord && !state.solo_frets && !state.xusb_axes);
+    CHECK(gh::to_xinput(state).buttons == expected);
+  }
+  data[0] = 0;
+  constexpr uint16_t directions[] = {1, 9, 8, 10, 2, 6, 4, 5};
+  for (unsigned i = 0; i < 256; ++i) {
+    data[2] = data[5] = i;
+    read();
+    CHECK(gh::to_xinput(state).buttons == (i < 8 ? directions[i] : 0));
+    CHECK(state.whammy == (i < 128 ? 0 : (int(i) - 128) * 255 / 127));
+  }
+  CHECK(gh::to_xinput(state).thumb_rx == 32767);
+  data[5] = 128;
+  data[2] = 8;
+  data[1] = 0x0a;
+  read();
+  CHECK(state.start && !state.back && gh::to_xinput(state).buttons == 0x10);
+  CHECK(gh::to_xinput(state).thumb_rx == -32768);
+  data[1] = 1;
+  read();
+  CHECK(!state.start && state.back && gh::to_xinput(state).buttons == 0x20);
+  // The captured status bit fires when the neck points down as well.
+  for (int x : {0, 380, 500, 512, 650}) {
+    data[19] = x & 255;
+    data[20] = x >> 8;
+    data[0] = 0;
+    read();
+    CHECK(!state.tilt);
+    data[0] = 0x20;
+    read();
+    CHECK(state.tilt == (x == 380 ? 255 : x == 500 ? 24 : 0));
+  }
+  for (size_t n = 0; n <= sizeof(data); ++n) {
+    if (n == 27) continue;
+    state.frets = 31;
+    CHECK(!gh::decode_guitar(vid, pid, data, n, state));
+    CHECK(gh::to_xinput(state).buttons == 0);
+  }
+  CHECK(!gh::decode_guitar(vid, pid, nullptr, 27, state));
 }
 
 void test_device_formats() {
@@ -211,6 +275,7 @@ void test_rejects() {
 int main() {
   test_ps5();
   test_ps4();
+  test_p3();
   test_xplorer();
   test_device_formats();
   test_ranges();

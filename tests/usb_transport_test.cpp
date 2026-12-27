@@ -27,6 +27,7 @@ static Device device = Device::Actual;
 static bool numbered = false;
 static unsigned startup = 0;
 static bool xbox() { return device == Device::Xplorer || device == Device::NumberedOnly; }
+static bool p3() { return expected_vid == 0x12ba && expected_pid == 0x0100; }
 enum class Transfer { Valid, Invalid, Again, Intr, Eof, Failed };
 static Transfer transfer = Transfer::Valid;
 static int opened = 0, index_entry = 0, enumerated = 0, id_reads = 0,
@@ -127,7 +128,7 @@ int ioctl_test(int fd, int req, void* ptr) {
   }
   if (req == USB_GET_IFACE_DRIVER) {
     auto& query = *static_cast<usb_gen_descriptor*>(ptr);
-    assert(!xbox() && fd == 23 && query.ugd_iface_index == 1);
+    assert(!xbox() && fd == 23 && query.ugd_iface_index == (p3() ? 0 : 1));
     const char* value = route == Route::SystemHid || route == Route::HidChanged ?
         (route == Route::HidChanged && id_reads > 1 ? "uhid16" : "uhid15: <guitar>") :
         "uhid0/../unrelated";
@@ -151,6 +152,17 @@ int ioctl_test(int fd, int req, void* ptr) {
       gd.ugd_actlen = sizeof(xplorer_config);
       return 0;
     }
+    if (p3()) {
+      // Multi-platform Les Paul receiver. Capacity can exceed input length.
+      const auto size = static_cast<uint8_t>(packet_size);
+      const uint8_t cfg[]{9, 2, 41, 0, 1, 1, 0, 0x80, 250, 9, 4, 0, 0, 2, 3, 0, 0, 0,
+                          9, 0x21, 0x10, 1, 0, 1, 0x22, 0x89, 0,
+                          7, 5, 0x81, 3, size, 0, 1, 7, 5, 2, 3, size, 0, 1};
+      assert(gd.ugd_maxlen >= sizeof(cfg) && gd.ugd_config_index == 0xff);
+      memcpy(gd.ugd_data, cfg, sizeof(cfg));
+      gd.ugd_actlen = sizeof(cfg);
+      return 0;
+    }
     const uint8_t cfg[]{9, 2, 41, 0, 2, 1, 0, 0x80, 50,
                         9, 4, 0, 0, 1, 1, 2, 0, 0, 7, 5, 0x83, 1, 64, 0, 1,
                         9, 4, 3, 0, 1, 3, 0, 0, 0, 7, 5, endpoint_id, 3, 64, 0, 1};
@@ -165,7 +177,8 @@ int ioctl_test(int fd, int req, void* ptr) {
   return 0;
 }
 ssize_t read_test(int fd, void* p, size_t length) {
-  assert((fd == 24 || (fd == 26 && route == Route::SystemHid)) && (xbox() ? length == 32 : (length == 64 && device == Device::Actual)));
+  assert(fd == 24 || (fd == 26 && route == Route::SystemHid));
+  assert(xbox() ? length == 32 : (length == (p3() ? packet_size : 64) && device == Device::Actual));
   return fake_input(p, length);
 }
 static ssize_t fake_input(void* p, size_t length) {
@@ -198,6 +211,15 @@ static ssize_t fake_input(void* p, size_t length) {
     data[3] = 0xb0;
     data[11] = 0x80;
     return 20;
+  }
+  if (p3()) {
+    assert(length >= 27);
+    data[0] = 6;
+    data[1] = 0x0a;
+    data[2] = 4;
+    data[5] = 128;
+    data[20] = 2;
+    return transfer == Transfer::Valid ? 27 : 26;
   }
   data[0] = transfer == Transfer::Valid ? 0x01 : 0x07;
   const bool ps4 = expected_pid == 0x024a || expected_pid == 0x8510 || expected_pid == 0x5500 ||
@@ -401,6 +423,37 @@ int main(int argc, char** argv) {
       // A setting for a different guitar must not skip the new HID reader.
       different.prefer(0x1430, 0x4748, gh::UsbRoute::usbd);
       assert(different.poll(r) && different.route() == gh::UsbRoute::hid);
+    }
+    assert(!endpoint && !module_ok && !opened);
+  }
+  expected_vid = 0x12ba;
+  expected_pid = 0x0100;
+  interface_id = 0;
+  endpoint_id = 0x81;
+  for (unsigned capacity : {26, 27, 32, 64}) {
+    packet_size = capacity;
+    for (Route method : {Route::Direct, Route::SystemHid, Route::Fs, Route::Usbd, Route::Denied}) {
+      route = method;
+      gh::UsbGuitar guitar;
+      gh::UsbReport r;
+      transfer = Transfer::Invalid;
+      assert(!guitar.poll(r) && !guitar.connected());
+      assert(guitar.vendor() == expected_vid && guitar.product() == expected_pid);
+      if (capacity < 27 || route == Route::Denied) {
+        assert(!opened && !endpoint && !module_ok && !guitar.rejected_length());
+        if (capacity >= 27) assert(guitar.access_denied());
+        continue;
+      }
+      assert(guitar.rejected_length() == 26);
+      transfer = Transfer::Valid;
+      now_ms_test += 8;
+      assert(guitar.poll(r) && guitar.connected() && r.size == 27);
+      assert(guitar.route() == (route == Route::Direct ? gh::UsbRoute::direct :
+             route == Route::SystemHid ? gh::UsbRoute::hid :
+             route == Route::Fs ? gh::UsbRoute::fs : gh::UsbRoute::usbd));
+      gh::GuitarState state;
+      assert(gh::decode_guitar(r.vid, r.pid, r.data, r.size, state));
+      assert(state.frets == 3 && state.start && state.down && !state.back && !state.whammy);
     }
     assert(!endpoint && !module_ok && !opened);
   }

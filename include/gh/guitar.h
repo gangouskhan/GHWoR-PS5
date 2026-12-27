@@ -34,6 +34,9 @@ struct GuitarPad {
 const char* guitar_name(uint16_t vid, uint16_t pid) noexcept;
 bool is_ps5_guitar(uint16_t vid, uint16_t pid) noexcept;
 bool is_xplorer(uint16_t vid, uint16_t pid) noexcept;
+// Shared by PS3-style instruments and the CRKD multi-platform Les Paul in P3 mode.
+bool is_p3_guitar(uint16_t vid, uint16_t pid) noexcept;
+constexpr size_t kP3ReportSize = 27;
 
 // Pass one complete HID or XUSB input report including its header. On failure
 // returns false, clears out, and never reads beyond length.

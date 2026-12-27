@@ -1,10 +1,11 @@
 #include "gh/guitar.h"
+#include <algorithm>
 
 namespace gh {
 namespace {
 
 // Report sources and model-specific notes are in docs/guitars.md.
-enum class Format { PS4, PS4Bluetooth, PS5, Xplorer };
+enum class Format { PS4, PS4Bluetooth, PS5, Xplorer, P3 };
 enum class P1 { None, R3, Touchpad };
 constexpr uint16_t kFretButtons[] = {0x1000, 0x2000, 0x8000, 0x4000, 0x0100};  // A B Y X LB
 
@@ -16,6 +17,7 @@ struct Device {
 };
 
 constexpr Device kDevices[] = {
+    {0x12ba, 0x0100, Format::P3, P1::None, "Guitar Hero P3"},
     {0x1430, 0x4748, Format::Xplorer, P1::None, "Xplorer Xbox 360"},
     {0x0e6f, 0x0249, Format::PS5, P1::R3, "RIFFMASTER PS5"},
     {0x0e6f, 0x024a, Format::PS4, P1::R3, "RIFFMASTER PS4"},
@@ -38,6 +40,37 @@ const Device* find_device(uint16_t vid, uint16_t pid) noexcept {
     if (vid == device.vid && pid == device.pid) return &device;
   }
   return nullptr;
+}
+
+void read_hat(uint8_t hat, GuitarState& out) noexcept {
+  // Eight directions clockwise from up. All neutral codes (8, 15, 31)
+  // leave every direction released.
+  out.up = hat <= 1 || hat == 7;
+  out.right = hat >= 1 && hat <= 3;
+  out.down = hat >= 3 && hat <= 5;
+  out.left = hat >= 5 && hat <= 7;
+}
+
+bool decode_p3(const uint8_t* report, size_t length, GuitarState& out) noexcept {
+  // No report ID. The first byte is already the fret bitfield, even
+  // when it is 00 (quiet) or 01 (yellow). See docs/guitars.md.
+  if (length != kP3ReportSize) return false;
+  const uint8_t buttons = report[0];
+  constexpr uint8_t masks[] = {0x02, 0x04, 0x01, 0x08, 0x10};
+  for (unsigned i = 0; i < 5; ++i)
+    if (buttons & masks[i]) out.frets |= 1u << i;
+  out.start = (report[1] & 0x02) != 0;
+  out.back = (report[1] & 0x01) != 0;
+  read_hat(report[2], out);
+  // P3 whammy rests at the midpoint. Scale the positive half of travel
+  // to the same 0..255 units used by registration and the game.
+  out.whammy = static_cast<int16_t>(std::max(0, int(report[5]) - 128) * 255 / 127);
+  // The CRKD tilt bit also fires with the neck pointing down. Require a
+  // lift on the X accelerometer as well. Ignore missing/zero sensor data.
+  const int x = report[19] | (report[20] << 8);
+  if ((buttons & 0x20) && x > 0)
+    out.tilt = static_cast<int16_t>(std::clamp((512 - x) * 2, 0, 255));
+  return true;
 }
 
 bool decode_xplorer(const uint8_t* report, size_t length, GuitarState& out) noexcept {
@@ -80,11 +113,17 @@ bool is_xplorer(uint16_t vid, uint16_t pid) noexcept {
   return device && device->format == Format::Xplorer;
 }
 
+bool is_p3_guitar(uint16_t vid, uint16_t pid) noexcept {
+  const Device* device = find_device(vid, pid);
+  return device && device->format == Format::P3;
+}
+
 bool decode_guitar(uint16_t vid, uint16_t pid, const uint8_t* report,
                    size_t length, GuitarState& out) noexcept {
   out = {};
   const Device* device = find_device(vid, pid);
   if (!device || !report) return false;
+  if (device->format == Format::P3) return decode_p3(report, length, out);
   if (device->format == Format::Xplorer) return decode_xplorer(report, length, out);
   // A Bluetooth report can also arrive normalized to the 64-byte layout.
   if (length != 64 && !(device->format == Format::PS4Bluetooth && length == 78)) return false;
@@ -93,13 +132,7 @@ bool decode_guitar(uint16_t vid, uint16_t pid, const uint8_t* report,
   const bool ps5 = device->format == Format::PS5;
   const unsigned buttons = ps5 ? 8 : 5;
   const unsigned axes = ps5 ? 41 : 44;
-  // The hat enumerates eight directions clockwise from up. Values outside
-  // 0..7 include both PS4 and PS5 neutral codes (8 and 15).
-  const unsigned hat = report[buttons] & 0x0f;
-  out.up = hat <= 1 || hat == 7;
-  out.right = hat >= 1 && hat <= 3;
-  out.down = hat >= 3 && hat <= 5;
-  out.left = hat >= 5 && hat <= 7;
+  read_hat(report[buttons] & 0x0f, out);
 
   const uint8_t menu = report[buttons + 1];
   out.start = (menu & 0x20) != 0;

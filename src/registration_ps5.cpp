@@ -44,7 +44,7 @@ struct Report {
     start = now_ms();
     remaining = 112;
     finishing = false;
-    line("GHWoR PS5 1.1.1 RC1 | %s | times in ms", automatic ? "reconnect" : "registration");
+    line("GHWoR PS5 1.1.1 RC2 | %s | times in ms", automatic ? "reconnect" : "registration");
   }
   template<class... Args> void line(const char* fmt, Args... args) {
     if (!file || remaining <= 0) return;
@@ -150,8 +150,49 @@ struct Candidate {
   }
 };
 
+// Only during setup. 12ba:0100 is shared by several P3 guitars and
+// adapters, so record the ranges seen on this run, never entire packets.
+struct P3Report {
+  bool detected = false;
+  size_t rejected = 0;
+  unsigned valid = 0, buttons = 0;
+  int bar_min = 255, bar_max = 0, x_min = 65535, x_max = 0;
+  bool tilt_flag = false;
+
+  void observe(const UsbReport& packet) {
+    if (packet.size != kP3ReportSize || !is_p3_guitar(packet.vid, packet.pid)) return;
+    ++valid;
+    const auto* b = packet.data;
+    const int bar = b[5], x = b[19] | (b[20] << 8);
+    bar_min = std::min(bar_min, bar);
+    bar_max = std::max(bar_max, bar);
+    x_min = std::min(x_min, x);
+    x_max = std::max(x_max, x);
+    buttons |= b[1] & 0x0f;
+    tilt_flag |= (b[0] & 0x20) != 0;
+  }
+  void status(const UsbGuitar& usb, Report& log) {
+    if (!is_p3_guitar(usb.vendor(), usb.product())) return;
+    if (!detected) log.line("P3 12ba:0100 detected expected_bytes=%zu", kP3ReportSize);
+    detected = true;
+    if (usb.rejected_length() && rejected != usb.rejected_length()) {
+      rejected = usb.rejected_length();
+      log.line("P3 rejected_bytes=%zu", rejected);
+    }
+  }
+  void summary(Report& log) const {
+    if (!detected && !valid) return;
+    log.line("P3 12ba:0100 valid_reports=%u last_rejected_bytes=%zu", valid, rejected);
+    if (valid)
+      log.line("P3 whammy_raw=%d..%d accel_x=%d..%d tilt_flag=%d "
+               "start_seen=%d select_seen=%d other_menu_bits=%x", bar_min, bar_max, x_min, x_max,
+               int(tilt_flag), int(bool(buttons & 2)), int(bool(buttons & 1)), buttons & 0x0c);
+  }
+};
+
 struct Discovery {
   std::array<Candidate, usb_index + 1> inputs{};
+  P3Report p3;
   char previous[320]{};
   int leader = -1;
   unsigned users = 0, loops = 0;
@@ -204,6 +245,7 @@ struct Discovery {
     for (int burst = 0; burst < 32 && usb.poll(packet); ++burst) {
       GuitarState sample;
       if (!decode_guitar(packet.vid, packet.pid, packet.data, packet.size, sample)) continue;
+      p3.observe(packet);
       if (c.location != usb.location() || c.vid != packet.vid || c.pid != packet.pid) c.reset();
       c.connected = true;
       c.location = usb.location();
@@ -213,6 +255,7 @@ struct Discovery {
       c.sample(sample, ms, log, usb_index);
     }
     const uint64_t elapsed = sceKernelGetProcessTime() - before;
+    p3.status(usb, log);
     ++loops;
     total_usb_us += elapsed;
     max_usb_us = std::max(max_usb_us, elapsed);
@@ -256,6 +299,7 @@ struct Discovery {
 
   void summarize(Report& log, bool final = true) const {
     log.finishing = final;
+    p3.summary(log);
     log.line("setup loops=%u usb_poll_mean_us=%llu usb_poll_max_us=%llu", loops,
              (unsigned long long)(total_usb_us / std::max(1u, loops)), (unsigned long long)max_usb_us);
     for (int i = 0; i <= usb_index; ++i) {
@@ -545,14 +589,16 @@ void setup(InstallScreen& screen, const Profile& profile) {
         const char* action = check ? instruction(check->step) : "Connect your guitar";
         const char* commands = "Hold Options for 2 seconds to cancel";
         if (waiting) {
-          std::snprintf(detail, sizeof(detail), "Connect one guitar. Pair it, choose a PS5 user if asked, then press green.");
+          std::snprintf(detail, sizeof(detail), "Connect one guitar and press green.\nMulti-platform Les Paul uses P3, dial 1.\nChoose a PS5 user if asked.");
           std::snprintf(result, sizeof(result), "%u PS5 pads  /  %.75s", detection.users, s.usb->status());
           commands = "Hold Options for 2 seconds to cancel and keep the report\n/data/ghwor/logs/guitar-registration.log";
         } else if (review) {
           std::snprintf(detail, sizeof(detail), "Frets and strum verified\nWhammy %s   Tilt %s\nStar button %s   Pause %s",
             check->bar ? "OK" : "untested", check->tilt ? "OK" : "untested",
             check->power ? "OK" : "untested", check->start ? "OK" : "untested");
-          std::snprintf(result, sizeof(result), "%s", c->method == Method::buttons ?
+          std::snprintf(result, sizeof(result), "%s", is_p3_guitar(c->vid, c->pid) ?
+            "Tap Start, then Select separately.\nCheck Pause and Star button above." :
+            c->method == Method::buttons ?
             "Button mode has no analog bar or tilt.\nTry P1 or touchpad for Star Power." :
             "Try Options and your Star Power button.\nTest the solo frets if available.");
           commands = "Cross   Save and play     Triangle   Retry\nHold Options for 2 seconds to cancel";

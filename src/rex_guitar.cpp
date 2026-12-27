@@ -129,6 +129,7 @@ class GuitarDriver final : public IInputDriver {
       device.id = slot.id;
       device.name = slot.vid ? guitar_name(slot.vid, slot.pid) : "PlayStation guitar";
       device.info.type = is_xplorer(slot.vid, slot.pid) ? PadType::kX360 :
+                         is_p3_guitar(slot.vid, slot.pid) ? PadType::kPS3 :
                          (!slot.vid || is_ps5_guitar(slot.vid, slot.pid)) ? PadType::kPS5 : PadType::kPS4;
       device.info.vendor = device.identity.vendor = slot.vid;
       device.info.product = device.identity.product = slot.pid;

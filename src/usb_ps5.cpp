@@ -67,9 +67,10 @@ int UsbGuitar::open_input(int control, const char* control_path, unsigned bus, u
     return -1;
   }
   usb_detail::InputEndpoint info{0, 0x81, usb_detail::kXplorerPacket};
+  const size_t required = is_p3_guitar(vid_, pid_) ? kP3ReportSize : usb_detail::kReportSize;
   const unsigned endpoint = request.ugd_actlen > sizeof(config) ? 0 :
       xplorer ? usb_detail::xplorer_endpoint(config, request.ugd_actlen)
-              : usb_detail::guitar_endpoint(config, request.ugd_actlen, &info);
+              : usb_detail::guitar_endpoint(config, request.ugd_actlen, &info, required);
   if (!endpoint) {
     snprintf(status_, sizeof(status_), "USB %04x:%04x no unique %s input",
              vid_, pid_, xplorer ? "XUSB" : "HID");
@@ -139,6 +140,7 @@ void UsbGuitar::scan(std::span<const uint16_t> claimed) noexcept {
   details_[0] = 0;
   access_denied_ = false;
   detected_vid_ = detected_pid_ = detected_location_ = 0;
+  rejected_length_ = 0;
   bool found = false;
   int error = 0;
   // The diagnostic checks both names for endpoint zero. Some PS5 setups
@@ -177,6 +179,7 @@ void UsbGuitar::scan(std::span<const uint16_t> claimed) noexcept {
           detected_vid_ = vid_;
           detected_pid_ = pid_;
           detected_location_ = location;
+          rejected_length_ = 0;
           fd_ = open_input(control, path, bus, address);
         }
       }
@@ -222,7 +225,7 @@ bool UsbGuitar::poll(UsbReport& report, std::span<const uint16_t> claimed) noexc
   }
   // Drain at most the four short status packets seen at Xplorer startup.
   // Never consume a second gameplay sample in the same poll.
-  for (int i = 0; !alternate_ && i < 4 && count == 3 && read_size_ == usb_detail::kXplorerPacket &&
+  for (int i = 0; !alternate_ && i < 4 && count == 3 && is_xplorer(vid_, pid_) &&
        report.data[0] != 0; ++i) {
     count = read(fd_, report.data, read_size_);
   }
@@ -241,9 +244,11 @@ bool UsbGuitar::poll(UsbReport& report, std::span<const uint16_t> claimed) noexc
       yield_reader_ = alternate_ && alternate_->service();
       return true;
     }
+    rejected_length_ = report.size;
     if (now < deadline_ms_) return false;
-    snprintf(status_, sizeof(status_), "USB %04x:%04x unexpected report %02x (%zu bytes)",
-             vid_, pid_, report.data[0], report.size);
+    // The first P3 byte contains fret presses, not a report ID.
+    snprintf(status_, sizeof(status_), "USB %04x:%04x unexpected report (%zu bytes)",
+             vid_, pid_, report.size);
   } else if (count < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) {
     if (now < deadline_ms_) return false;
     snprintf(status_, sizeof(status_), "USB %04x:%04x input timed out", vid_, pid_);

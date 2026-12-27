@@ -36,6 +36,7 @@ class UsbGuitar {
   uint16_t vendor() const noexcept { return detected_vid_; }
   uint16_t product() const noexcept { return detected_pid_; }
   uint16_t detected_location() const noexcept { return detected_location_; }
+  size_t rejected_length() const noexcept { return rejected_length_; }
   UsbRoute route() const noexcept;
   void prefer(uint16_t vid, uint16_t pid, UsbRoute method) noexcept {
     preferred_vid_ = vid;
@@ -54,6 +55,7 @@ class UsbGuitar {
   uint16_t vid_ = 0;
   uint16_t pid_ = 0;
   size_t read_size_ = 0;
+  size_t rejected_length_ = 0;
   bool connected_ = false;
   bool access_denied_ = false;
   bool yield_reader_ = false;
@@ -115,7 +117,8 @@ struct InputEndpoint {
 // chain before accepting a node. Composite guitars can have audio inputs.
 // Return the interrupt IN endpoint number (zero denotes no usable endpoint).
 inline uint8_t guitar_endpoint(const uint8_t* config, size_t length,
-                                InputEndpoint* result = nullptr) noexcept {
+                                InputEndpoint* result = nullptr,
+                                size_t required = kReportSize) noexcept {
   if (result) *result = {};
   if (!config || length < 9 || config[0] != 9 || config[1] != 2 ||
       length != static_cast<size_t>(config[2] | (config[3] << 8))) {
@@ -137,7 +140,7 @@ inline uint8_t guitar_endpoint(const uint8_t* config, size_t length,
       if (d[0] < 7) return 0;
       const unsigned packet = d[4] | (d[5] << 8);
       if (d[2] > 0x80 && d[2] <= 0x8f && (d[3] & 3) == 3 &&
-          packet >= kReportSize && packet <= sizeof(UsbReport::data)) {
+          required && packet >= required && packet <= sizeof(UsbReport::data)) {
         if (endpoint.address) return 0;  // no guessing between interfaces
         endpoint = {interface_id, d[2], static_cast<uint16_t>(packet), uint8_t(interfaces - 1)};
       }

@@ -15,6 +15,7 @@ Bluetooth pairing is outside this USB backend.
 | USB input denied | The system identified a guitar but refused USB input. Try the PS5 controller checks during registration. |
 | Receiving via System HID, USB FS or USBD | The guitar is sending valid input through the indicated reader. |
 | Waiting for input | The endpoint opened. Check pairing and guitar power. |
+| Unexpected report | Check the mode and the reported length. Guitar Hero P3 expects 27 bytes. Include the registration log with the connection type. |
 | Receiving | The decoder recognized a report. Check both strum directions, frets, whammy and tilt. |
 | Input timed out or disconnected | The reader closed the handle. Discovery resumes in about a second. |
 
@@ -26,6 +27,8 @@ descriptor. For a recognized guitar it reads the active configuration through
 For the Xplorer, the app selects interface 0, alternate 0, class `ff/5d/01`, XUSB subtype 7 and interrupt IN `81`. The 32-byte endpoint delivers 20-byte input reports. Other interfaces are ignored. The app tries the nonblocking endpoint reader that worked during the PS5 diagnostic first.
 
 For PlayStation guitars the reader identifies a unique non-boot HID interrupt IN endpoint from the [active configuration](https://www.usb.org/document-library/usb-20-specification). It uses the actual interface number, endpoint and packet size. A composite receiver may have unrelated interfaces.
+
+For [Guitar Hero P3](guitars.md#multi-platform-les-paul-in-p3-mode) (`12ba:0100`), the HID input must hold at least 27 bytes. The reader requests the endpoint capacity and checks the actual number of bytes returned. Only an exact 27-byte report is decoded. The first byte contains the frets.
 
 The game can try several methods when the direct input node is unavailable. The saved method guides later connections to the same model.
 

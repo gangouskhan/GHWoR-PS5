@@ -4,13 +4,13 @@ The regular build uses previously generated code and never opens a disc, archive
 
 ```sh
 JOBS=6 ./scripts/build.sh
-(cd dist && sha256sum -c GHWoR-PS5-v1.1.1-rc1-native.zip.sha256)
+(cd dist && sha256sum -c GHWoR-PS5-v1.1.1-rc2-native.zip.sha256)
 (cd deploy/data/homebrew/PPSA98683 && sha256sum -c --quiet SHA256SUMS)
 ```
 
 ## Developer setup on a fresh checkout
 
-The player package for this build is `dist/GHWoR-PS5-v1.1.1-rc1-native.zip`. The first source build needs the original 2.2.0 source tree and either existing ReXGlue output under `build/port/generated/default` or a matching developer-supplied `default.xex` to generate it. The code generator checks the 10,006,528-byte executable against CRC32 `62201F03`. Run the following once if you need to generate the title code.
+The player package for this build is `dist/GHWoR-PS5-v1.1.1-rc2-native.zip`. The first source build needs the original 2.2.0 source tree and either existing ReXGlue output under `build/port/generated/default` or a matching developer-supplied `default.xex` to generate it. The code generator checks the 10,006,528-byte executable against CRC32 `62201F03`. Run the following once if you need to generate the title code.
 
 ```sh
 export GH_SOURCE="/path/to/GHWoR-Ultimate-Edition-2.2.0"
@@ -54,7 +54,7 @@ ctest --test-dir build/tests --output-on-failure
 ./scripts/test-ps5-fsr.sh    # Optional offscreen test with a local Vulkan device
 ```
 
-The guitar registration test uses a simulated clock, PS5 users, standard and special controller ports and USB input. It exercises registration, cancellation, settings, reconnects, report privacy and the handoff to the ReXGlue driver. The USB tests check all 12 wired and receiver IDs for PlayStation modes alongside the wired Xplorer. They cannot verify real console permissions or precise input timing.
+The guitar registration test uses a simulated clock, PS5 users, standard and special controller ports and USB input. It exercises registration, cancellation, settings, reconnects, report privacy and the handoff to the ReXGlue driver. The USB tests check the 12 PS4 and PS5 USB IDs, the wired Xplorer and the shared Guitar Hero P3 ID (`12ba:0100`). The P3 tests cover the 27-byte report on several endpoint sizes, short transfers, recovery, access errors and each input method. They cannot verify real console permissions or precise input timing.
 
 The full build runs 23 host tests covering PS5 output buffer reuse, stereo levels, frame statistics, graphics selection, the PS5 clock, compiler runtime, folder metadata, per-user profiles and optional RC3 save import, the ISO reader, first-run setup and index merging, the setup display, startup with and without a DualSense, the Fret Test shortcut, guitar decoding, USB descriptors and transport, video buffers, Fret Test and simultaneous receivers with hotplug. Synthetic files exercise GH II MIDI and GH III-era chart conversion, character staging, audio bank selection, split multichannel reads, concurrent GH II readers, delayed input, rewinds and seeks after EOF, missing and incomplete discs, independent upgrades, repeat launches, deduplication and recovery after a failed index update. With the Linux codegen libraries available, [the runtime integration test](scripts/test-rex-profile.sh) also creates and reopens the same save slot from four separate processes with two simulated PS5 user IDs and one shared song pack. The [imported score test](scripts/test-legacy-scores.sh) checks per-user best scores and stars across restarts, removal and reimport. It accepts optional paths to locally converted `library.txt` files. The [song test](scripts/test-ps5-song.sh) runs the two generated note lookups on synthetic slots and reproduces the RC8 failure. It checks cursor recovery, retry, a fresh chart and the end marker. The [stack test](scripts/test-ps5-stacks.sh) checks the actual platform wrapper with 16 simulated game threads and two graphics workers, including fallback and cleanup. The [memory test](scripts/test-ps5-memory.sh) runs the PS5 memory backend and guest heaps on Linux with simulated platform allocation calls. It exercises all nine views, partial allocation failures, cleanup and restart. The separate [native release check](tests/native_release.py) verifies the converted entry point, code segment, application files, file-only uploads, preservation of existing saves during updates and checksums in a temporary directory. The automated tests use synthetic disc fixtures. Keep ISO images and generated code outside the source tree.
 

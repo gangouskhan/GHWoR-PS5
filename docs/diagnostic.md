@@ -4,6 +4,10 @@ Hold **Triangle** on the DualSense at the opening screen. Fret Test works before
 
 **To register or report an issue**, wait until **after** Disc Setup. At the player controls prompt, press **Triangle** and follow the checks. If an input fails, hold **Options** for two seconds to finish the report. Review `/data/ghwor/logs/guitar-registration.log` before sharing. A later automatic reconnect writes to `guitar-reconnect.log`.
 
+## Multi-platform Les Paul test
+
+Use **P3** on the slider and **1** on the dial. Connect a USB data cable or the paired receiver, one at a time. Look for **GUITAR HERO P3** and **RECEIVING**. Check the main frets, both strum directions and whammy. Lift the neck, return it to level and point it down. Only the lift should activate tilt. Use [registration](guitars.md#multi-platform-les-paul-in-p3-mode) to check Start and Select and create the report.
+
 ## Wired Xplorer test
 
 Plug the Xplorer into a PS5 USB port before launch. Close any standalone USB diagnostic first. Check for **XPLORER XBOX 360** and **RECEIVING**. Use the five main frets. The solo bank stays dark. Strum in each direction and verify one count per press. D-pad up and down also increment the strum counters.

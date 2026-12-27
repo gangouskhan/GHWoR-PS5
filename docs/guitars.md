@@ -18,6 +18,24 @@ The fields `frets_seen` and `solo_seen` show which colors appeared. The order is
 
 The timing summary reports observed controller timestamp gaps, input polling gaps and the mean and maximum time spent polling USB during setup. These figures help identify stalls. They cannot measure total latency from a button press to the TV. No raw button stream, account or serial number is written. Review the report before sharing it.
 
+## Multi-platform Les Paul in P3 mode
+
+For the **CRKD Gibson Les Paul Blueberry Burst Pro (multi-platform)**, set the platform slider to **P3** and use **dial 1**. Start with a wired USB data cable. Test the paired 2.4 GHz receiver in a separate run. Save the first registration log before the second run. The app displays **Guitar Hero P3**, as other PS3-style instruments and adapters can also report `12ba:0100`. A matching ID alone does not establish compatibility.
+
+At **Review controls**, tap Start and check **Pause**. Release Start and tap Select to check **Star button**. Please report what changed for each press. The [Les Paul receiver capture shared on CHEncore-PS5 issue 2](https://github.com/MyNameIsAwoo/CHEncore-PS5/issues/2#issuecomment-7782424148) showed Start but lacked an isolated Select press. The Select mapping follows [PlasticBand's PS3 Guitar Hero documentation](https://github.com/TheNathannator/PlasticBand/blob/main/Docs/Instruments/5-Fret%20Guitar/Guitar%20Hero/PS3.md). Live testing in this app is still needed for both connections.
+
+The receiver advertised a 64-byte input endpoint and delivered 27-byte reports without a report ID. The table uses zero-based offsets.
+
+| Input | P3 decoding |
+| --- | --- |
+| Green, red, yellow, blue, orange | Byte 0 masks `02`, `04`, `01`, `08`, `10` in hex |
+| Start, Select | Byte 1 masks `02`, `01` |
+| Strum and directions | Byte 2, clockwise from up (0) through up-left (7), neutral at 8 |
+| Whammy | Byte 5, 128 at rest to 255 at full travel |
+| Tilt | Byte 0 mask `20` together with a positive neck lift measured by X below 512 in bytes 19–20, little-endian. Zero sensor readings are ignored. The flag alone also fired with the neck down. |
+
+The registration log includes `valid_reports`, rejected lengths, raw whammy and accelerometer ranges, and whether the tilt flag, Start and Select appeared. `other_menu_bits` summarizes the two other low menu bits. A zero count means the USB decoder received no matching reports during setup. Check the USB reader status and any PS5 controller events in the same log. The log contains no raw packet stream.
+
 ## Wired Xbox 360 Xplorer test
 
 Connect the wired RedOctane Xplorer (`1430:4748`) directly before opening the app. The game uses the first XUSB interface and presents the guitar to ReXGlue as an Xbox 360 alternate guitar (subtype 7). The physical strum bar and D-pad up and down share input signals. Press **Start** to pause and **Back** or tilt the neck for Star Power. Guide and the auxiliary roll readings have no gameplay assignment.
@@ -82,7 +100,7 @@ g++ -std=c++23 -pthread -Iinclude -Idependencies/runtime/include -Ibuild/ps5/rex
 
 ## Report format and checks
 
-For PlayStation guitars, `decode_guitar` accepts one 64-byte HID input report with report ID `01` at offset 0. For the two Bluetooth models it also accepts a 78-byte report with the same prefix. Unknown IDs, unexpected lengths and other report types return false and clear the output state.
+For PS4 and PS5 guitars, `decode_guitar` accepts one 64-byte HID input report with report ID `01` at offset 0. For the two Bluetooth models it also accepts a 78-byte report with the same prefix. Unknown IDs, unexpected lengths and other report types return false and clear the output state.
 
 | Zero-based byte | PS5 | PS4 |
 | --- | --- | --- |

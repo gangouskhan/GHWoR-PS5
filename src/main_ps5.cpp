@@ -5,6 +5,7 @@
 #include "gh/installer.h"
 #include "gh/install_screen.h"
 #include "gh/profile.h"
+#include "gh/registration.h"
 #include <ps5platform/fp.h>
 #include <ps5platform/klog.h>
 #include <rex/chrono.h>
@@ -28,14 +29,14 @@ constexpr char controls[] =
 
 // Log before static initialization. A failed constructor cannot open boot.log.
 void preinit() {
-  sceKernelDebugOutText(0, "[GHWoR] v1.1.0_xplorer_test2 native app entry, starting constructors\n");
+  sceKernelDebugOutText(0, "[GHWoR] v1.1.1-rc1 native app entry, starting constructors\n");
   ps5_fp_ieee();
 }
 __attribute__((section(".preinit_array"), used)) void (*const early)() = preinit;
 
 // compiler-rt detects CPU features at priority 90.
 __attribute__((constructor(101))) void cpu_ready() {
-  sceKernelDebugOutText(0, "[GHWoR] v1.1.0_xplorer_test2 CPU initialization complete\n");
+  sceKernelDebugOutText(0, "[GHWoR] v1.1.1-rc1 CPU initialization complete\n");
 }
 
 class BootLog {
@@ -181,10 +182,10 @@ void disc_setup(BootLog& log, gh::InstallScreen& screen) {
 }  // namespace
 
 int main(int argc, char** argv) {
-  sceKernelDebugOutText(0, "[GHWoR] v1.1.0_xplorer_test2 native main reached\n");
+  sceKernelDebugOutText(0, "[GHWoR] v1.1.1-rc1 native main reached\n");
   try {
     BootLog log;
-    log.write("GHWoR PS5 v1.1.0_xplorer_test2 (Ultimate Edition 2.2.0). Opening the display.");
+    log.write("GHWoR PS5 v1.1.1-rc1 (Ultimate Edition 2.2.0). Opening the display.");
     gh::InstallScreen screen;
     if (!screen.open()) {
       log.write("Setup display unavailable, refusing to start an invisible installation");
@@ -203,6 +204,8 @@ int main(int argc, char** argv) {
                   "Close the game and relaunch with your PS5 user. No shared save will be used.");
       wait_for_close();
     }
+    gh::guitar::setup(screen, player);
+    log.write("Guitar setup finished. Registration reports are in /data/ghwor/logs/");
     // Return VideoOut before the Vulkan swapchain opens the display.
     screen.close();
     log.write("Initializing the PS5 runtime");

@@ -1,6 +1,6 @@
 #include "gh/usb.h"
 #include "gh/guitar.h"
-#include "xplorer_input.h"
+#include "usb_input.h"
 
 #include <algorithm>
 #include <sys/types.h>
@@ -31,6 +31,12 @@ uint64_t now_ms() noexcept {
 
 UsbGuitar::~UsbGuitar() { close_input(); }
 
+UsbRoute UsbGuitar::route() const noexcept {
+  if (!alternate_) return UsbRoute::direct;
+  if (alternate_->hid()) return UsbRoute::hid;
+  return alternate_->service() ? UsbRoute::usbd : UsbRoute::fs;
+}
+
 void UsbGuitar::close_input() noexcept {
   delete alternate_;
   alternate_ = nullptr;
@@ -60,8 +66,10 @@ int UsbGuitar::open_input(int control, const char* control_path, unsigned bus, u
     snprintf(status_, sizeof(status_), "USB %04x:%04x config error %d", vid_, pid_, errno);
     return -1;
   }
-  const auto parse = xplorer ? usb_detail::xplorer_endpoint : usb_detail::guitar_endpoint;
-  const unsigned endpoint = request.ugd_actlen <= sizeof(config) ? parse(config, request.ugd_actlen) : 0;
+  usb_detail::InputEndpoint info{0, 0x81, usb_detail::kXplorerPacket};
+  const unsigned endpoint = request.ugd_actlen > sizeof(config) ? 0 :
+      xplorer ? usb_detail::xplorer_endpoint(config, request.ugd_actlen)
+              : usb_detail::guitar_endpoint(config, request.ugd_actlen, &info);
   if (!endpoint) {
     snprintf(status_, sizeof(status_), "USB %04x:%04x no unique %s input",
              vid_, pid_, xplorer ? "XUSB" : "HID");
@@ -69,23 +77,42 @@ int UsbGuitar::open_input(int control, const char* control_path, unsigned bus, u
   }
   char path[48];
   snprintf(path, sizeof(path), "/dev/usb/%u.%u.%u", bus, address, endpoint);
+  const uint16_t location = static_cast<uint16_t>((bus << 8) | address);
+  const bool saved = preferred_vid_ == vid_ && preferred_pid_ == pid_;
+  const bool service_first = prefer_service_ == location ||
+                             (saved && preferred_ == UsbRoute::usbd);
+  const bool alternate_first = service_first || (saved && preferred_ == UsbRoute::fs);
+  auto start_alternate = [&](int direct_error) {
+    auto* reader = new (std::nothrow) UsbInput(vid_, pid_, info);
+    if (reader && reader->begin(control, control_path, bus, address, service_first,
+                                !saved || preferred_ != UsbRoute::fs, direct_error, details_, sizeof(details_))) {
+      alternate_ = reader;
+      access_denied_ = false;
+      snprintf(status_, sizeof(status_), "%s %s waiting for input",
+               guitar_name(vid_, pid_), reader->route());
+      return true;
+    }
+    delete reader;
+    prefer_service_ = 0;
+    return false;
+  };
+  // A remembered reader is only a preference. Fall back if the device moved
+  // or its interface is no longer available in this launch environment.
+  if (alternate_first) {
+    if (start_alternate(0)) return control;
+    if (saved) preferred_ = UsbRoute::direct;
+  }
   const int input = open(path, kReadFlags);
   if (input < 0) {
     const int error = errno;
     access_denied_ = error == EACCES || error == EPERM;
-    if (xplorer && (access_denied_ || error == ENOENT)) {
-      const uint16_t location = static_cast<uint16_t>((bus << 8) | address);
-      auto* reader = new (std::nothrow) XplorerInput;
-      if (reader && reader->begin(control, control_path, bus, address, prefer_service_ == location,
-                                  error, details_, sizeof(details_))) {
-        alternate_ = reader;
-        access_denied_ = false;
-        snprintf(status_, sizeof(status_), "Xplorer %s waiting for input", reader->route());
-        return control;  // keep the original device handle until shutdown
+    if (access_denied_ || error == ENOENT) {
+      if (!alternate_first && start_alternate(error)) return control;
+      if (alternate_first) {
+        const size_t used = strlen(details_);
+        snprintf(details_ + used, sizeof(details_) - used, " retry_direct=%d", error);
       }
-      delete reader;
-      prefer_service_ = 0;
-      snprintf(status_, sizeof(status_), "Xplorer input unavailable (%d) - see boot.log", error);
+      snprintf(status_, sizeof(status_), "%s input unavailable (%d)", guitar_name(vid_, pid_), error);
       return -1;
     }
     snprintf(status_, sizeof(status_), "USB %04x:%04x input open error %d", vid_, pid_, error);
@@ -101,8 +128,9 @@ int UsbGuitar::open_input(int control, const char* control_path, unsigned bus, u
   }
   int allow_short = 1;  // A guitar's input can be shorter than its endpoint size.
   ioctl(input, USB_SET_RX_SHORT_XFER, &allow_short);
-  read_size_ = xplorer ? usb_detail::kXplorerPacket : usb_detail::kReportSize;
-  if (xplorer) snprintf(details_, sizeof(details_), "Xplorer %u.%u ep=81 direct=active", bus, address);
+  read_size_ = info.packet;
+  snprintf(details_, sizeof(details_), "%s %u.%u if=%u ep=%02x packet=%u direct=active",
+           guitar_name(vid_, pid_), bus, address, info.interface_id, info.address, info.packet);
   snprintf(status_, sizeof(status_), "USB %04x:%04x waiting for input", vid_, pid_);
   return input;
 }
@@ -110,6 +138,7 @@ int UsbGuitar::open_input(int control, const char* control_path, unsigned bus, u
 void UsbGuitar::scan(std::span<const uint16_t> claimed) noexcept {
   details_[0] = 0;
   access_denied_ = false;
+  detected_vid_ = detected_pid_ = detected_location_ = 0;
   bool found = false;
   int error = 0;
   // The diagnostic checks both names for endpoint zero. Some PS5 setups
@@ -145,6 +174,9 @@ void UsbGuitar::scan(std::span<const uint16_t> claimed) noexcept {
         byte |= mask;
         if (guitar_name(vid_, pid_)) {
           found = true;
+          detected_vid_ = vid_;
+          detected_pid_ = pid_;
+          detected_location_ = location;
           fd_ = open_input(control, path, bus, address);
         }
       }
@@ -220,7 +252,9 @@ bool UsbGuitar::poll(UsbReport& report, std::span<const uint16_t> claimed) noexc
              vid_, pid_, count < 0 ? errno : 0);
   }
   if (alternate_) {
-    prefer_service_ = alternate_->service() ? 0 : location_;
+    if (preferred_vid_ == vid_ && preferred_pid_ == pid_) preferred_ = UsbRoute::direct;
+    if (alternate_->hid()) prefer(vid_, pid_, UsbRoute::fs);
+    prefer_service_ = alternate_->service() || alternate_->hid() ? 0 : location_;
     const size_t used = strlen(details_);
     snprintf(details_ + used, sizeof(details_) - used, " transfer_error=%d", alternate_->transfer_error());
   }

@@ -1,4 +1,22 @@
-# USB guitar input
+# Guitar input
+
+## Registration and saved controls
+
+After Disc Setup, press **Triangle** at the player controls prompt. Follow the five individual frets, both strum directions, a strummed green + red chord and the optional motion checks. Use one guitar throughout. The app checks each PS5 controller and one USB receiver independently. It prefers full guitar data if several sources pass together. **Cross** on the review screen saves one preference per launch user in `/data/ghwor/userdata/profiles/<user>/guitar.cfg`. The record includes the input method, USB model when available, and calibration. It excludes transient USB addresses and controller slots. Cancelling leaves the old file in place.
+
+- **USB, System HID, USB FS and USBD** read the [identified guitar interface](usb.md). These methods can provide both fret banks, whammy and tilt. Wired Xplorer uses the three USB methods that support XUSB.
+- **PS5 guitar** reads the system controller service and checks for guitar data. The [public library exports](https://github.com/mihawk-99/PS5_PayloadSDK/blob/88d6e41ec7ee7e76d871ff14cd78b5cc4c8e5989/sce_stubs/libScePad.c) name the device class calls. The parser checks a [PlayStation layout documented by shadPS4](https://github.com/shadps4-emu/shadPS4/blob/main/src/core/libraries/pad/pad.h#L23-L83). The layout and availability on PS5 still need a hardware check.
+- **PS5 buttons** uses ordinary controller events. The five frets map to Cross, Circle, Triangle, Square and L1. Use the strum bar for up and down, Options to pause and P1 (R3) or touchpad click for Star Power. This path combines both fret banks and has no analog whammy or tilt. Hold **green + orange** and strum down to confirm the guitar on each launch or reconnect. This prevents automatically treating a DualSense as the saved guitar.
+
+The game reuses the selected reader. For each signed-in user the app checks both the standard and [special controller ports](https://github.com/boykopovar/AnyPS5/blob/main/core/libs/prx/libScePad/Export.cpp#L352-L368). A guitar on the special port leaves that user’s standard DualSense available. If the guitar is on the standard port, the game reserves that slot to avoid duplicate player input.
+
+### Reading the registration log
+
+Check `/data/ghwor/logs/guitar-registration.log`. Sources 0–3 are temporary standard pad slots, 4–7 are special port slots and 8 is USB. These numbers are local to each run. Look for the last passed check, selected method, save result and first gameplay input. A rejected USB read can coexist with a successful PS5 controller check. If a check stalls, hold **Options** for two seconds to write the summary. The next registration rotates the file to `guitar-registration-previous.log`. Automatic reconnects use `guitar-reconnect.log`.
+
+The fields `frets_seen` and `solo_seen` show which colors appeared. The order is green, red, yellow, blue and orange. A dash means the reader never saw that fret. For example, `step=Press green` with `other_frets_at_step=-R---` means the reader saw a red press while waiting for green. This can help identify a mapping issue. Compare it with what the player actually pressed. The report keeps the final summary even if the device repeatedly disconnects.
+
+The timing summary reports observed controller timestamp gaps, input polling gaps and the mean and maximum time spent polling USB during setup. These figures help identify stalls. They cannot measure total latency from a button press to the TV. No raw button stream, account or serial number is written. Review the report before sharing it.
 
 ## Wired Xbox 360 Xplorer test
 
@@ -41,7 +59,7 @@ The Stratocaster and Jaguar normally connect by Bluetooth. The decoder can read 
 | Strum bar | D-pad up or down |
 | D-pad | Same directions, including diagonals |
 | Options | Start |
-| Share / Create | Back, for Star Power |
+| Share / Create on USB | Back, for Star Power |
 | P1 default R3 on RIFFMASTER or touchpad click on CRKD-style reports | Back, for Star Power |
 | Whammy | Right stick X, −32768 at rest and +32767 fully pressed |
 | Neck tilt | Right stick Y, 0 level and +32767 at or above raw 167 |

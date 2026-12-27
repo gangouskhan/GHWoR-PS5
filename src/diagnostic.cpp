@@ -359,6 +359,9 @@ void Diagnostic::draw(uint32_t* frame, const uint32_t* panel) const {
 
 #ifndef GH_DIAGNOSTIC_PREVIEW
 #include "gh/usb.h"
+#ifdef GH_NATIVE_APP
+#include "ps5_instrument.h"
+#endif
 
 extern "C" {
 int sceUserServiceInitialize(const void*);
@@ -525,7 +528,13 @@ int gh::run_fret_test(gh::Video& video, const std::function<void(const char*)>& 
   gh::Diagnostic diagnostic;
   gh::Diagnostic::draw_panel(panel);
   gh::UsbGuitar guitar;
+#ifdef GH_NATIVE_APP
+  gh::guitar::Pads pads;
+  int primary = -1, chosen = -1;
+  sceUserServiceGetInitialUser(&primary);
+#else
   ExitPad pad;
+#endif
   char previous[320]{};
   const uint64_t started = sceKernelGetProcessTime();
   for (;;) {
@@ -537,17 +546,40 @@ int gh::run_fret_test(gh::Video& video, const std::function<void(const char*)>& 
       if (gh::decode_guitar(report.vid, report.pid, report.data, report.size, input))
         diagnostic.sample(ms, report.vid, report.pid, input);
     }
-    diagnostic.access_denied = guitar.access_denied();
+    const char* status = guitar.status();
+    bool connected = guitar.connected(), exit = false;
+#ifdef GH_NATIVE_APP
+    pads.update(ms, primary);
+    for (int i = 0; i < gh::guitar::kPadSources; ++i) {
+      const auto& reader = pads.pad[i];
+      if (reader.connected && !reader.intercepted && reader.sample.start) exit = true;
+      if (i == chosen && (!reader.connected || connected)) chosen = -1;
+      if (chosen < 0 && !connected && reader.connected && !reader.intercepted &&
+          (reader.instrument || gh::guitar::confirm_buttons(reader.sample))) chosen = i;
+    }
+    if (!connected && chosen >= 0) {
+      const auto& reader = pads.pad[chosen];
+      diagnostic.sample(ms, 0, 0, reader.sample);
+      diagnostic.name = "PlayStation guitar";
+      status = reader.instrument ? "Receiving via PS5 guitar" : "Receiving via PS5 buttons";
+      connected = true;
+    } else if (!connected && guitar.access_denied()) {
+      status = "Try green + orange and strum down for PS5 buttons";
+    }
+#else
+    exit = pad.pressed(ms, 8);
+#endif
+    diagnostic.access_denied = !connected && guitar.access_denied();
     if (log) {
       char line[320];
-      snprintf(line, sizeof(line), "[Fret Test] %s%s%s", guitar.status(),
+      snprintf(line, sizeof(line), "[Fret Test] %s%s%s", status,
                *guitar.details() ? " | " : "", guitar.details());
       if (strcmp(line, previous)) {
         log(line);
         strcpy(previous, line);
       }
     }
-    if (diagnostic.tick(ms, guitar.connected(), pad.pressed(ms, 8), guitar.status())) break;
+    if (diagnostic.tick(ms, connected, exit, status)) break;
     diagnostic.draw(video.pixels(), panel);
     rc = video.present();
     if (rc) {

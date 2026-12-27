@@ -1,8 +1,8 @@
 # Fret Test
 
-Hold Triangle on the DualSense while the app shows Disc Setup to open Fret Test. It uses the same USB
-reader, guitar decoder and XInput conversion as the port. No game files are
-needed. The display is silent and shows one guitar at a time.
+Hold **Triangle** on the DualSense at the opening screen. Fret Test works before installing a disc and shows one guitar at a time. Hold **Options** for two seconds to leave. Fret Test writes to `/data/ghwor/logs/boot.log` and leaves registration settings alone.
+
+**To register or report an issue**, wait until **after** Disc Setup. At the player controls prompt, press **Triangle** and follow the checks. If an input fails, hold **Options** for two seconds to finish the report. Review `/data/ghwor/logs/guitar-registration.log` before sharing. A later automatic reconnect writes to `guitar-reconnect.log`.
 
 ## Wired Xplorer test
 
@@ -13,6 +13,8 @@ Whammy should read −32768 at rest. Small negative tilt readings are normal wit
 The Xplorer can receive through the direct endpoint, **USB FS** or **USBD**. If the display says **USB INPUT DENIED**, the app identified the guitar but could not read it. Hold DualSense **Options** for two seconds and keep `/data/ghwor/logs/boot.log` from that launch. The next launch replaces it. Look for `[Fret Test]` lines with the USB bus and address, the result of each attempt and the report counts. No raw button or account data is recorded in those lines.
 
 ## Try a PlayStation guitar
+
+If USB input is unavailable, the game tile also checks for a PS5 guitar. To try the standard PS5 button mapping, hold **green + orange** and strum down. In **PS5 buttons** mode, test the five frets, strum bar, Options and P1 or touchpad click. The separate solo bank and analog readings below require full guitar data.
 
 1. Plug in a [supported guitar or receiver](guitars.md), select its PlayStation
    mode and power on the guitar. The top right should show the model and

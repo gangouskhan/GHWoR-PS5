@@ -1,5 +1,6 @@
 // This test drives the production wrapper against a memory-only Video.
 #include "gh/install_screen.h"
+#include "gh/registration.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -113,7 +114,24 @@ int main(int argc, char** argv) {
     screen.show("Error", nullptr, -1, nullptr);
     screen.show("Closed", nullptr, -1, nullptr);
     CHECK(presents == 8 + int(gh::render::count) && closes == 2);
+    fail_present = false;
     CHECK(screen.open());
+    gh::guitar::PanelState state{
+      "RIFFMASTER PS5  /  USB FS", "Green + red + strum down",
+      "Hold green and red together. Strum down, then release.",
+      "Check 8 of 10    /    Required", "Hold Options for 2 seconds to cancel", 7, 3, 0, 0, 16};
+    screen.instrument(state);
+    CHECK(count_color(0x7bfada, 660, 673) == 7*100*13);
+    if (argc >= 5) save_preview(argv[4]);
+    screen.instrument({"Guitar registration  /  PS5 buttons", "Review controls",
+      "Frets and strum verified\nWhammy untested   Tilt untested\nStar button OK   Pause OK",
+      "Button mode has no analog bar or tilt.\nTry P1 or touchpad for Star Power.",
+      "Cross   Save and play     Triangle   Retry\nHold Options for 2 seconds to cancel",
+      10, 0, -1, 0, 0});
+    CHECK(count_color(0x7bfada, 660, 673) == 10*100*13);
+    if (argc >= 6) save_preview(argv[5]);
+    screen.instrument({long_string, long_string, long_string, long_string, long_string,
+                       99, 255, 100, -1, 123456});
   }
   CHECK(opens == 3 && closes == opens);
   puts("Installer display tests passed");

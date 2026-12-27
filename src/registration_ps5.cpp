@@ -1,0 +1,579 @@
+#include "gh/live_guitar.h"
+#include "gh/install_screen.h"
+#include "gh/profile.h"
+#include "ps5_instrument.h"
+
+#include <atomic>
+#include <cstdio>
+#include <cstring>
+#include <memory>
+
+namespace gh::guitar {
+namespace {
+uint64_t now_ms() { return sceKernelGetProcessTime() / 1000; }
+constexpr uint32_t options = 8, cross = 0x4000, triangle = 0x1000, circle = 0x2000;
+constexpr int usb_index = kPadSources;
+std::atomic<int> reserved_user{-1};
+
+// The report is separate from general logs, which can include user or disc
+// names. All arguments here are diagnostic constants, IDs and counters.
+struct Report {
+  FILE* file = nullptr;
+  int remaining = 0;
+  bool finishing = false;
+  uint64_t start = 0;
+  ~Report() { close(); }
+  void close() {
+    if (file) std::fclose(file);
+    file = nullptr;
+  }
+  void begin(bool automatic) {
+    close();
+#ifndef GH_GUITAR_TEST
+    constexpr auto root = "/data/ghwor/logs/";
+#else
+    const auto root = "./";
+#endif
+    const std::string file_name = std::string(root) +
+        (automatic ? "guitar-reconnect.log" : "guitar-registration.log");
+    if (!automatic) {
+      const auto previous = std::string(root) + "guitar-registration-previous.log";
+      std::rename(file_name.c_str(), previous.c_str());
+    }
+    file = std::fopen(file_name.c_str(), "wb");
+    start = now_ms();
+    remaining = 112;
+    finishing = false;
+    line("GHWoR PS5 1.1.1 RC1 | %s | times in ms", automatic ? "reconnect" : "registration");
+  }
+  template<class... Args> void line(const char* fmt, Args... args) {
+    if (!file || remaining <= 0) return;
+    // Repeated device changes can be noisy. Always leave room for the
+    // summaries of all nine possible sources, the result and gameplay.
+    if (!finishing && remaining <= 32) return;
+    --remaining;
+    char buf[384];
+    if constexpr (sizeof...(args)) std::snprintf(buf, sizeof(buf), fmt, args...);
+    else std::snprintf(buf, sizeof(buf), "%s", fmt);
+    std::fprintf(file, "%llu %s\n", (unsigned long long)(now_ms() - start), buf);
+    std::fflush(file);
+  }
+};
+
+struct Session {
+  Config config{};
+  std::unique_ptr<Pads> pads;
+  std::unique_ptr<UsbGuitar> usb;
+  int selected = -1, pad_user = -1;
+  uint16_t receiver = 0;
+  bool connected = false, reconnect = false, await_release = false;
+  uint64_t retry = 0;
+  Report report;
+  void clear() {
+    reserved_user.store(-1);
+    pads.reset();
+    usb.reset();
+    report.close();
+    selected = pad_user = -1;
+    receiver = 0;
+    connected = reconnect = await_release = false;
+    retry = 0;
+    config = {};
+  }
+};
+Session& current() {
+  static Session session;
+  return session;
+}
+
+struct Candidate {
+  Check check{};
+  int user = -1;
+  uint8_t generation = 0;
+  uint16_t location = 0, vid = 0, pid = 0;
+  Method method = Method::none;
+  bool connected = false;
+  int last_class = -2;
+  uint64_t timestamp = 0, max_gap_us = 0, total_us = 0;
+  unsigned fresh = 0, intervals = 0;
+  uint8_t seen_frets = 0, seen_solo = 0, unmatched_frets = 0;
+  bool seen_up = false, seen_down = false;
+  void timing(uint64_t stamp) {
+    if (!stamp || stamp == timestamp) return;
+    ++fresh;
+    if (timestamp && stamp > timestamp) {
+      const uint64_t gap = stamp - timestamp;
+      max_gap_us = std::max(max_gap_us, gap);
+      total_us += gap;
+      ++intervals;
+    }
+    timestamp = stamp;
+  }
+  void reset() { *this = {}; }
+  void sample(const GuitarState& state, uint64_t ms, Report& log, int index) {
+    const Step before = check.step;
+    const unsigned frets = state.frets | state.solo_frets;
+    seen_frets |= state.frets;
+    seen_solo |= state.solo_frets;
+    seen_up |= state.up;
+    seen_down |= state.down;
+    // Count only isolated fret presses while the requested fret is pending.
+    // A partial chord or a held previous control is not a mismapping.
+    if (before <= Step::orange && check.released && !state.up && !state.down &&
+        frets && !(frets & (frets - 1)) && frets != (1u << unsigned(before)))
+      unmatched_frets |= frets;
+    check.sample(state, ms);
+    if (check.step != before) {
+      log.line("source=%d method=%s passed=%s samples=%u", index, method_name(method),
+               instruction(before), check.reports);
+      unmatched_frets = 0;
+    }
+  }
+  void controls(Report& log, int index) const {
+    if (!check.reports) return;
+    // Named colors make a stalled step useful without storing button events.
+    char observed[] = "-----", solo[] = "-----", other[] = "-----";
+    for (int i = 0; i < 5; ++i) {
+      if ((seen_frets >> i) & 1) observed[i] = "GRYBO"[i];
+      if ((seen_solo >> i) & 1) solo[i] = "GRYBO"[i];
+      if ((unmatched_frets >> i) & 1) other[i] = "GRYBO"[i];
+    }
+    log.line("source=%d step=%s frets_seen=%s solo_seen=%s strum_up=%d strum_down=%d "
+             "other_frets_at_step=%s", index, instruction(check.step), observed, solo,
+             int(seen_up), int(seen_down), other);
+  }
+  int score() const {
+    if (!connected || !check.reports) return -1;
+    // Prefer full reports when the same instrument also sends button flags.
+    return int(std::min(check.step, Step::bar)) * 8 +
+           (method == Method::buttons ? 1 : method == Method::instrument ? 2 : 3);
+  }
+};
+
+struct Discovery {
+  std::array<Candidate, usb_index + 1> inputs{};
+  char previous[320]{};
+  int leader = -1;
+  unsigned users = 0, loops = 0;
+  uint64_t total_usb_us = 0, max_usb_us = 0;
+  int open_error = 0, read_error = 0, special_error = 0;
+
+  void read(Pads& pads, UsbGuitar& usb, Report& log, uint64_t ms) {
+    users = 0;
+    if (open_error != pads.open_error || read_error != pads.read_error) {
+      open_error = pads.open_error;
+      read_error = pads.read_error;
+      log.line("pad open_error=%d read_error=%d", open_error, read_error);
+    }
+    if (special_error != pads.special_error) {
+      special_error = pads.special_error;
+      log.line("instrument port open_error=%d", special_error);
+    }
+    for (int i = 0; i < usb_index; ++i) {
+      Pad& pad = pads.pad[i];
+      auto& c = inputs[i];
+      if (!pad.connected) {
+        if (c.connected) {
+          c.controls(log, i);
+          log.line("source=%d disconnected rc=%d", i, pad.read_rc);
+        }
+        c.reset();
+        continue;
+      }
+      ++users;
+      if (pad.intercepted) continue;
+      if (c.user != pad.user || c.generation != pad.generation) {
+        c.reset();
+        c.user = pad.user;
+        c.generation = pad.generation;
+      }
+      const auto method = pad.instrument ? Method::instrument : Method::buttons;
+      if (!c.connected || c.last_class != pad.pad_class || c.method != method) {
+        log.line("source=%d port=%d pad info_rc=%d class=%d parse_rc=%d parsed_class=%d valid_guitar=%d",
+                 i, pad.port, pad.info_rc, pad.pad_class, pad.parse_rc, pad.parsed_class, int(pad.instrument));
+        c.last_class = pad.pad_class;
+      }
+      c.connected = true;
+      c.method = method;
+      c.timing(pad.sample_time);
+      c.sample(pad.sample, ms, log, i);
+    }
+    auto& c = inputs[usb_index];
+    const uint64_t before = sceKernelGetProcessTime();
+    UsbReport packet;
+    for (int burst = 0; burst < 32 && usb.poll(packet); ++burst) {
+      GuitarState sample;
+      if (!decode_guitar(packet.vid, packet.pid, packet.data, packet.size, sample)) continue;
+      if (c.location != usb.location() || c.vid != packet.vid || c.pid != packet.pid) c.reset();
+      c.connected = true;
+      c.location = usb.location();
+      c.vid = packet.vid;
+      c.pid = packet.pid;
+      c.method = method_for(usb.route());
+      c.sample(sample, ms, log, usb_index);
+    }
+    const uint64_t elapsed = sceKernelGetProcessTime() - before;
+    ++loops;
+    total_usb_us += elapsed;
+    max_usb_us = std::max(max_usb_us, elapsed);
+    if (!usb.connected()) {
+      if (c.connected) c.controls(log, usb_index);
+      c.reset();
+    }
+    char line[320];
+    std::snprintf(line, sizeof(line), "source=%d USB %04x:%04x %.75s %.201s",
+                  usb_index, usb.vendor(), usb.product(), usb.status(), usb.details());
+    if (std::strcmp(line, previous)) {
+      log.line("%s", line);
+      std::strcpy(previous, line);
+    }
+    // A native button event can arrive a few milliseconds before the
+    // matching full report. Let both finish the chord before preferring
+    // the full input. Keep the selection stable through motion and review.
+    if (leader >= 0 && inputs[leader].connected && inputs[leader].check.playable() &&
+        (inputs[leader].method != Method::buttons || inputs[leader].check.step == Step::review)) return;
+    leader = -1;
+    for (int i = 0; i <= usb_index; ++i) {
+      if (inputs[i].score() < 0) continue;
+      if (leader < 0 || inputs[i].score() > inputs[leader].score()) leader = i;
+    }
+  }
+
+  int resume(const Config& cfg) const {
+    const auto& usb = inputs[usb_index];
+    if (!cfg.native())
+      return usb.connected && usb.vid == cfg.vid && usb.pid == cfg.pid ? usb_index : -1;
+    int instrument = -1;
+    for (int i = 0; i < usb_index; ++i) {
+      const auto& c = inputs[i];
+      if (!c.connected) continue;
+      if (confirm_buttons(c.check.state)) return i;
+      if (cfg.method == Method::instrument && c.method == Method::instrument)
+        instrument = instrument == -1 ? i : -2;
+    }
+    return instrument >= 0 ? instrument : -1;
+  }
+
+  void summarize(Report& log, bool final = true) const {
+    log.finishing = final;
+    log.line("setup loops=%u usb_poll_mean_us=%llu usb_poll_max_us=%llu", loops,
+             (unsigned long long)(total_usb_us / std::max(1u, loops)), (unsigned long long)max_usb_us);
+    for (int i = 0; i <= usb_index; ++i) {
+      const auto& c = inputs[i];
+      if (!c.connected) continue;
+      c.controls(log, i);
+      if (i < usb_index)
+        log.line("source=%d new_pad_timestamps=%u observed_mean_gap_us=%llu observed_max_gap_us=%llu",
+                 i, c.fresh, (unsigned long long)(c.total_us / std::max(1u, c.intervals)),
+                 (unsigned long long)c.max_gap_us);
+      const auto& a = c.check;
+      log.line("source=%d method=%s step=%u samples=%u largest_poll_gap_ms=%llu "
+               "whammy=%d range=%d tilt=%d range=%d star_button=%d pause=%d solo=%d",
+               i, method_name(c.method), unsigned(a.step), a.reports,
+               (unsigned long long)a.largest_gap, int(a.bar), a.bar_peak - a.bar_rest,
+               int(a.tilt), a.tilt_peak - a.tilt_rest, int(a.power), int(a.start), int(a.solo));
+    }
+  }
+};
+
+void bind(Session& s, Discovery& detection, int source, Config config) {
+  auto& selected = detection.inputs[source];
+  config.method = selected.method;
+  s.config = config;
+  s.selected = source;
+  s.await_release = source != usb_index;
+  int pad_index = source;
+  if (source == usb_index) {
+    pad_index = -1;
+    // Only suppress a pad if it independently followed the whole same test.
+    // A connected DualSense on another user always remains available.
+    if (selected.check.playable() && !is_xplorer(selected.vid, selected.pid)) {
+      for (int i = 0; i < kUsers; ++i) {
+        if (detection.inputs[i].check.playable()) {
+          if (pad_index != -1) { pad_index = -1; break; }
+          pad_index = i;
+        }
+      }
+    }
+  } else {
+    if (s.usb->vendor() && !is_xplorer(s.usb->vendor(), s.usb->product()) &&
+        (s.usb->access_denied() || detection.inputs[usb_index].check.playable()))
+      s.receiver = s.usb->detected_location();
+    s.usb.reset();
+  }
+  for (int i = 0; i < usb_index; ++i) {
+    if (i != pad_index) s.pads->pad[i].close();
+    else {
+      const auto& pad = s.pads->pad[i];
+      s.pad_user = pad.user;
+      if (pad.port == kStandardPort) reserved_user.store(pad.user);
+    }
+  }
+  if (pad_index < 0) s.pads.reset();
+  s.report.line("selected source=%d method=%s duplicate_pad=%d", source,
+                method_name(config.method), int(source == usb_index && pad_index >= 0));
+}
+
+PanelState panel(const char* title, const char* action, const char* description, const char* status,
+                 const char* commands, const Check* check = nullptr) {
+  PanelState view{title, action, description, status, commands, 0, 0, 0, 0, 0};
+  if (check) {
+    const auto& state = check->state;
+    const auto mapped = to_xinput(state);
+    view.stage = unsigned(check->step);
+    view.frets = state.frets | state.solo_frets;
+    view.strum = state.down ? 1 : state.up ? -1 : 0;
+    view.whammy = (int(mapped.thumb_rx) + 32768) / 257;
+    view.tilt = std::max(0, int(mapped.thumb_ry) / 128);
+  }
+  return view;
+}
+}  // namespace
+
+extern "C" bool gh_guitar_user(int user) {
+  return user >= 0 && reserved_user.load() == user;
+}
+
+UsbGuitar* registered_usb() noexcept { return current().usb.get(); }
+bool registered_pad() noexcept { return current().selected >= 0 && current().selected < usb_index; }
+uint16_t paired_receiver() noexcept { return current().receiver; }
+
+bool read_pad(GuitarState& sample) noexcept {
+  auto& s = current();
+  if (!registered_pad()) return false;
+  auto& pad = s.pads->pad[s.selected];
+  const uint64_t now = now_ms();
+  if (s.retry) {
+    if (now < s.retry) return false;
+    s.retry = 0;
+    pad.close();
+    pad.open(s.pad_user, pad.port);
+  }
+  const auto gen = pad.generation;
+  if (!pad.read(now) || pad.generation != gen) {
+    if (pad.read_rc < 0 || pad.handle < 0) s.retry = now + 1000;
+    if (!s.reconnect) s.report.line("gameplay pad disconnected rc=%d", pad.read_rc);
+    s.connected = false;
+    s.reconnect = true;
+    return false;
+  }
+  if (s.reconnect && !pad.instrument && !confirm_buttons(pad.sample)) return false;
+  if (s.reconnect) s.await_release = true;
+  s.reconnect = false;
+  // The save press and reconnect chord belong to setup. Wait for release
+  // before allowing the first note or menu press through.
+  if (s.await_release) {
+    s.await_release = pad.intercepted || pad.sample.frets || pad.sample.solo_frets ||
+                      pad.sample.down || pad.sample.up || pad.sample.start;
+    if (s.await_release) {
+      sample = {};
+      return true;
+    }
+  }
+  if (!s.connected) {
+    s.report.line("gameplay pad receiving instrument=%d", int(pad.instrument));
+    s.connected = true;
+  }
+  sample = pad.sample;
+  s.config.calibrate(sample);
+  return true;
+}
+
+void usb_state(UsbGuitar& reader, GuitarState* sample) noexcept {
+  auto& s = current();
+  if (s.usb.get() != &reader || s.selected != usb_index) return;
+  const bool matches = reader.vendor() == s.config.vid && reader.product() == s.config.pid;
+  if (sample && matches) s.config.calibrate(*sample);
+  const bool active = matches && reader.connected();
+  if (s.connected != active) {
+    s.report.line("gameplay USB %s method=%s", active ? "receiving" : "disconnected",
+                  method_name(method_for(reader.route())));
+    s.connected = active;
+    if (!active && s.pads) {
+      for (auto& pad : s.pads->pad) pad.close();
+      reserved_user.store(-1);
+    }
+  }
+}
+
+void release() noexcept { current().clear(); }
+
+
+void setup(InstallScreen& screen, const Profile& profile) {
+  auto& s = current();
+  s.clear();
+  const Config cfg = load(profile.root);
+  const bool saved = cfg.method != Method::none;
+  const auto offered = profile.root / ".guitar-offered";
+  bool first = !saved;
+  if (FILE* marker = std::fopen(offered.c_str(), "rb")) {
+    first = false;
+    std::fclose(marker);
+  }
+  s.pads = std::make_unique<Pads>();
+  s.usb = std::make_unique<UsbGuitar>();
+  if (saved && !cfg.native()) s.usb->prefer(cfg.vid, cfg.pid, cfg.usb_route());
+  if (saved) s.report.begin(true);
+  auto& pads = *s.pads;
+  Discovery detection;
+  bool registering = false;
+  unsigned last_progress = 0;
+  uint64_t deadline = now_ms() + (first ? 10000 : cfg.method == Method::buttons ? 7000 : 2700);
+  uint64_t hold = 0;
+  uint64_t next_frame = 0;
+  const auto mark_offered = [&] {
+    if (first) {
+      if (FILE* marker = std::fopen(offered.c_str(), "wb")) std::fclose(marker);
+      first = false;
+    }
+  };
+
+  while (screen.output().pixels()) {
+    const uint64_t now = now_ms();
+    pads.update(now, profile.user, registering || saved);
+    uint32_t edges = 0, buttons = 0;
+    for (const auto& p : pads.pad) {
+      if (p.connected && !p.intercepted) {
+        edges |= p.edges;
+        buttons |= p.buttons;
+      }
+    }
+    if (buttons & options) {
+      if (!hold) hold = now;
+    } else hold = 0;
+    if (registering || saved) detection.read(pads, *s.usb, s.report, now);
+
+    if (!registering) {
+      const bool check_buttons = cfg.method == Method::buttons;
+      const int restored = saved ? detection.resume(cfg) : -1;
+      const bool confirm = restored >= 0 && confirm_buttons(detection.inputs[restored].check.state);
+      if (buttons & triangle) {
+        mark_offered();
+        registering = true;
+        detection = {};
+        s.report.begin(false);
+        s.report.line("service_rc=%d pad_init_rc=%d users_rc=%d previous=%s",
+                      pads.service_rc, pads.init_rc, pads.users_rc, method_name(cfg.method));
+        deadline = now + 120000;
+        next_frame = 0;
+      } else if (now >= deadline || (edges & (check_buttons ? circle : cross)) || confirm) {
+        mark_offered();
+        if (restored >= 0) {
+          detection.summarize(s.report);
+          s.report.line("saved reader confirmed");
+          bind(s, detection, restored, cfg);
+        } else {
+          s.report.line("saved reader unavailable, normal gamepad and USB search remain active");
+          s.clear();
+        }
+        return;
+      } else if (now >= next_frame) {
+        char message[128];
+        std::snprintf(message, sizeof(message), "%s  /  Play in %u seconds",
+            restored >= 0 ? "Guitar ready" : saved ? "Checking saved guitar" : "DualSense ready",
+            unsigned((deadline - now + 999) / 1000));
+        screen.instrument(panel("Player controls", check_buttons ? "Confirm your guitar" : "Connect a guitar",
+            check_buttons ? "Hold green and orange together, then strum down on your guitar."
+                          : "Connect your cable or receiver. Turn on the guitar and choose a PS5 user if asked.",
+            message, check_buttons ? "Triangle   Register again      Circle   Continue with DualSense" :
+            "Triangle   Register guitar      Cross   Continue to game\nYou can register again here on any launch."));
+        next_frame = now + 150;
+      }
+    } else {
+      const int best = detection.leader;
+      Candidate* c = best >= 0 ? &detection.inputs[best] : nullptr;
+      Check* check = c ? &c->check : nullptr;
+      if (check && unsigned(check->step) > last_progress) {
+        last_progress = unsigned(check->step);
+        deadline = now + 120000;
+        next_frame = 0;
+      }
+      if (hold && now - hold >= 2000) {
+        detection.summarize(s.report);
+        s.report.line("cancelled, previous settings retained");
+        s.clear();
+        return;
+      }
+      if (now >= deadline) {
+        detection.summarize(s.report);
+        s.report.line("timeout, previous settings retained");
+        screen.instrument(panel("Guitar setup", "Setup timed out", "Continuing with normal controls.",
+            s.report.file ? "See /data/ghwor/logs/guitar-registration.log" : "Could not write the guitar log",
+            "Hold Triangle after Disc Setup to try again."));
+        sceKernelUsleep(2300000);
+        s.clear();
+        return;
+      }
+      const bool review = check && check->step == Step::review;
+      if (check && check->playable() && !review && check->released) {
+        if (c->method == Method::buttons) {
+          check->step = Step::review;
+          s.report.line("buttons only, analog controls unavailable");
+        } else if (edges & options) {
+          s.report.line("skipped=%s", instruction(check->step));
+          check->skip_motion();
+        }
+      }
+      if (review && (edges & cross) && !hold) {
+        detection.summarize(s.report);
+        const auto result = check->settings(c->method, c->vid, c->pid);
+        const bool stored = save(profile.root, result);
+        s.report.line("config saved=%d", int(stored));
+        bind(s, detection, best, result);
+        screen.instrument(panel("Guitar setup", stored ? "Guitar saved" : "Ready for this session",
+            stored ? "Your profile will remember this input method." :
+                     "Could not save the settings. You can still play.",
+            s.report.file ? "Log in /data/ghwor/logs/\nguitar-registration.log" : "Guitar log unavailable",
+            "Release all buttons. Starting the game.", check));
+        sceKernelUsleep(1600000);
+        return;
+      }
+      if (review && (edges & triangle)) {
+        s.report.line("retry");
+        detection.summarize(s.report, false);
+        detection = {};
+        last_progress = 0;
+        deadline = now + 120000;
+        continue;
+      }
+      if (now >= next_frame) {
+        char title[96], result[144], detail[150];
+        const bool waiting = !check || check->step == Step::green;
+        std::snprintf(title, sizeof(title), "%s  /  %s",
+          best == usb_index ? guitar_name(c->vid, c->pid) : "Guitar registration",
+          waiting ? "Connect" : method_name(c->method));
+        const char* action = check ? instruction(check->step) : "Connect your guitar";
+        const char* commands = "Hold Options for 2 seconds to cancel";
+        if (waiting) {
+          std::snprintf(detail, sizeof(detail), "Connect one guitar. Pair it, choose a PS5 user if asked, then press green.");
+          std::snprintf(result, sizeof(result), "%u PS5 pads  /  %.75s", detection.users, s.usb->status());
+          commands = "Hold Options for 2 seconds to cancel and keep the report\n/data/ghwor/logs/guitar-registration.log";
+        } else if (review) {
+          std::snprintf(detail, sizeof(detail), "Frets and strum verified\nWhammy %s   Tilt %s\nStar button %s   Pause %s",
+            check->bar ? "OK" : "untested", check->tilt ? "OK" : "untested",
+            check->power ? "OK" : "untested", check->start ? "OK" : "untested");
+          std::snprintf(result, sizeof(result), "%s", c->method == Method::buttons ?
+            "Button mode has no analog bar or tilt.\nTry P1 or touchpad for Star Power." :
+            "Try Options and your Star Power button.\nTest the solo frets if available.");
+          commands = "Cross   Save and play     Triangle   Retry\nHold Options for 2 seconds to cancel";
+        } else {
+          std::snprintf(detail, sizeof(detail), "%s",
+              !check->released && check->step != Step::chord ? "Release the frets and strum bar first." :
+              check->step == Step::chord ? "Hold green and red together. Strum down, then release." :
+              check->step == Step::bar ? "Move the bar fully, then let it rest." :
+              check->step == Step::tilt ? "Tilt the guitar upwards, then return to playing position." :
+              "Use the same guitar for each step.\nRelease before the next control.");
+          std::snprintf(result, sizeof(result), "Check %u of 10    /    %s", unsigned(check->step)+1,
+            check->playable() ? "Optional" : "Required");
+          if (check->playable()) commands = "Tap Options to skip this motion check\nHold Options for 2 seconds to cancel";
+        }
+        screen.instrument(panel(title, action, detail, result, commands, check));
+        next_frame = now + 16;
+      }
+    }
+    sceKernelUsleep(registering || saved ? 2000 : 14000);
+  }
+  s.report.line("display closed");
+  s.clear();
+}
+}  // namespace gh::guitar

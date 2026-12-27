@@ -4,23 +4,38 @@
 
 An unofficial native PS5 homebrew port of [Gustavo Garcia and the GHWoR team's Ultimate Edition 2.2.0](https://github.com/ElGuslml/GHWoR-Ultimate-Edition). Play offline with a DualSense or compatible guitar. Import optional Xbox 360 discs into Quickplay+ and keep progress separate for each local PS5 user.
 
-**[Download the v1.1.0 Xplorer Test 2 for PS5](https://github.com/gangouskhan/GHWoR-PS5/releases/download/v1.1.0/GHWoR-PS5-v1.1.0-native_xplorer_test2.zip)** · [Release notes](https://github.com/gangouskhan/GHWoR-PS5/releases/tag/v1.1.0)
+**[Download Guitar Setup RC1 for PS5](https://github.com/gangouskhan/GHWoR-PS5/releases/download/v1.1.1-rc1/GHWoR-PS5-v1.1.1-rc1-native.zip)** · [Prerelease notes](https://github.com/gangouskhan/GHWoR-PS5/releases/tag/v1.1.1-rc1) · [Stable v1.1.0 release](https://github.com/gangouskhan/GHWoR-PS5/releases/tag/v1.1.0)
+
+> [!IMPORTANT]
+> **Guitar support requires testing on a PS5.** Please try a PlayStation RIFFMASTER, CRKD Gibson SG (including the 20th Anniversary edition), Kramer or wired Xbox 360 Xplorer. A successful registration and a song played in Quickplay+ are both useful results. Please share your guitar log even if everything works. [How to share a guitar log](#share-your-guitar-log-on-github)
 
 **New in v1.1.0** — Import 189 song entries from Guitar Hero II, Guitar Hero III and Aerosmith, plus 321 character looks from eight games. [How to select imported characters](#how-to-select-imported-characters)
 
 > [!IMPORTANT]
 > You need a PS5 homebrew setup that launches directory-style native apps and your own compatible Xbox 360 **Warriors of Rock** ISO. Choose the **native ZIP** under Releases. GitHub's source archives contain the port code. The player package includes the recompiled code and runtime. It contains no disc images, original game executable, music, charts or installed game assets.
 
-## Wired Xbox 360 Xplorer
+## Register a guitar
 
-**Wired Xbox 360 Xplorer test** — Use `GHWoR-PS5-v1.1.0-native_xplorer_test2.zip` for the RedOctane Xplorer (`1430:4748`). This build uses the same app ID and saves as v1.1.0. Replace only the existing `PPSA98683` folder. Keep `/data/ghwor/` intact. To switch back, replace the app folder with the standard v1.1.0 copy.
+**Guitar Setup RC1** uses the game tile alone. Upgrading from v1.1.0 or Xplorer Test 2? Replace only `PPSA98683` and keep `/data/ghwor/` intact. Your existing installation, imports and saves stay in place.
 
-1. Connect the wired Xplorer directly to the PS5. Launch the **Xplorer Test 2** tile by itself. Close any standalone USB test first.
-2. Hold **Triangle** on the DualSense during Disc Setup. Look for **XPLORER XBOX 360** and **RECEIVING** in Fret Test. Try all five frets, a chord, both strum directions, whammy, tilt, Back and Start. Fret Test works without an ISO.
-3. Hold **Start** on the guitar or **Options** on the DualSense for two seconds to exit. Press **Cross** on the DualSense to continue Disc Setup.
-4. Join **Quickplay+** with the guitar and play a song. Use the strum bar with the frets, **Back** or neck tilt for Star Power and **Start** to pause. The strum bar and D-pad share up and down. Guide has no gameplay action.
+1. Keep a DualSense handy. Connect one guitar. For a PlayStation RIFFMASTER, CRKD Gibson SG or Kramer, start in **PS5 mode** with the paired receiver or a supported wired data cable. Power on and choose a PS5 user if asked. For the wired Xbox 360 Xplorer, plug it directly into the console.
+2. Launch the game. **After Disc Setup and the profile screen**, press **Triangle** at **Connect a guitar**. For DualSense play, press **Cross** or let the countdown finish. The earlier Fret Test is optional and cannot save a registration.
+3. Press and release **green, red, yellow, blue, orange** in order on the same guitar. Strum up, then down. Hold **green + red**, strum down and release.
+4. Push and release the whammy bar, then raise and lower the neck. Tap **Options** to skip an unavailable motion. **PS5 buttons** mode skips these checks because it receives only button presses.
+5. At **Review controls**, try the guitar’s pause and Star Power buttons. Press **Cross** on the DualSense to save and play, or **Triangle** to retry. Release all buttons. Try the guitar in **Quickplay+**.
 
-The app tries the available USB readers automatically. **Receiving**, **Receiving via USB FS** and **Receiving via USBD** all indicate live guitar input. If you see **USB INPUT DENIED**, exit Fret Test with **Options** and save `/data/ghwor/logs/boot.log` before launching again. It records the methods tried even if you never start the game. Gameplay logs include the same details under `[guitar` in `/data/ghwor/logs/ghwor_*.log`.
+The app saves one preferred input method and calibration in `guitar.cfg` under the launching PS5 user’s profile. To change it, press **Triangle** again at the controls prompt on a later launch. In **PS5 buttons** mode, hold **green + orange** and strum down at **Confirm your guitar** on each launch or after reconnecting. Press **Circle** at this prompt for DualSense play.
+
+### Share your guitar log on GitHub
+
+1. Complete registration and try a song in **Quickplay+**. If setup stalls, **hold Options on the DualSense for two seconds** to finish the report and keep your previous settings.
+2. Close the game and use your PS5 file manager to copy `/data/ghwor/logs/guitar-registration.log` to your computer. If the problem appears when you reopen the game, also copy `/data/ghwor/logs/guitar-reconnect.log` from that launch.
+3. Review the files for personal information. Open a matching issue or [create a GitHub issue](https://github.com/gangouskhan/GHWoR-PS5/issues/new). Drag the log into the comment box and wait for the upload to finish. If GitHub rejects the extension, rename the copy to `guitar-registration.txt`.
+4. Include **v1.1.1-rc1**, PS5 firmware, exact guitar model, PS5 or PS4 mode if applicable, cable or receiver, and front or rear USB port. Say which checks passed, how the guitar played in a song and whether it reconnected. For a failed check, say what you pressed and what the screen showed. Submit the issue or comment.
+
+Only the guitar logs are needed. Nothing is uploaded automatically. Keep your full boot and game logs, saves, ISOs and game files private.
+
+The registration log records input methods, timing, control checks and the handoff to gameplay. It omits account names, user IDs, serial numbers and raw button streams. Starting another manual registration moves your last report to `guitar-registration-previous.log`.
 
 ## Install and play
 
@@ -99,7 +114,7 @@ Choose **Guitar** or **Bass** in the lobby. The DualSense uses the Guitar Hero I
 
 **Menu prompts use Xbox buttons.** Use the D-pad to navigate. A means Cross (confirm), B means Circle (back), X means Square, and Y means Triangle. Start means Options and Back means a touchpad click. Once a song starts, Cross plays **orange**.
 
-A PlayStation guitar uses its own fret buttons and strum bar. Use the whammy bar for sustains, tilt the neck or press Share / Create for Star Power, and press Options to pause.
+Use the guitar’s frets and strum bar. On PlayStation, **Options** pauses. Try **P1** (R3) or a touchpad click for Star Power. Full guitar reports can also provide whammy and tilt. Direct guitar reports can include Share / Create. **PS5 buttons** combines both fret banks and lacks analog whammy and tilt. On Xplorer, use **Start** to pause and **Back** or tilt for Star Power.
 
 ## Supported guitars
 
@@ -115,9 +130,9 @@ For a **PlayStation** model, start in PS5 mode. Attach the USB receiver or a sup
 
 **Gibson SG 20th Anniversary** — Check the PlayStation version against the SG IDs above. The port recognizes both generations of SG reports. The anniversary edition still needs a physical test.
 
-**Testing status** — DualSense gameplay has been tested on PS5. Guitar support is experimental. The USB decoder has been tested with sample reports, and live guitar pairing, input timing and compatibility still need confirmation. The PS4 Mad Catz Stratocaster and PDP Jaguar have report decoders only. This build cannot pair Bluetooth guitars. The wired Xbox 360 Xplorer is the only Xbox model in this test. Xbox RIFFMASTER and six-fret guitars remain unsupported.
+**Testing status** — DualSense gameplay has been tested on PS5. Guitar Setup RC1 has passed simulated input tests and replay of a wired Xplorer capture. Live guitar input from the game tile still needs confirmation. PS5 access can vary by device and firmware. The PS4 Mad Catz Stratocaster and PDP Jaguar have report decoders only. This app cannot pair Bluetooth guitars. Xbox RIFFMASTER, keyboard mode and six-fret guitars remain unsupported.
 
-**Test before installing a disc.** Hold **Triangle** on your DualSense during the opening screen for Fret Test. Look for `RECEIVING` and try every fret, the strum bar, whammy and tilt. Hold Options for two seconds to return. See [Fret Test](docs/diagnostic.md), [guitar IDs and mappings](docs/guitars.md) and [USB troubleshooting](docs/usb.md).
+**Optional Fret Test** — Hold **Triangle** during the opening screen to check inputs before installing a disc. Hold **Options** for two seconds to return. Use **Connect a guitar** after Disc Setup to save settings and create the registration report. See [Fret Test](docs/diagnostic.md), [guitar IDs and mappings](docs/guitars.md) and [USB troubleshooting](docs/usb.md).
 
 ## Graphics
 

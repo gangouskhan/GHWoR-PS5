@@ -5,7 +5,11 @@
 #include <dev/usb/usbdi.h>
 #include <new>
 
-enum class Route { Direct, Fs, ReadOnly, Usbd, Denied, Changed, ShortPacket, StartError, TransferError, NoModule };
+enum class Route { Direct, SystemHid, HidChanged, Fs, ReadOnly, Usbd, Denied, Changed, ShortPacket, StartError, TransferError, NoModule };
+static unsigned packet_size = 32;
+static int interface_id = 0;
+static uint8_t endpoint_id = 0x81;
+static uint16_t expected_vid = 0x1430, expected_pid = 0x4748;
 static Route route = Route::Direct;
 static usb_fs_endpoint* endpoint;
 static bool fs_open, pending, module_ok, usbd_open, usbd_claimed, registered;
@@ -23,18 +27,18 @@ static int usb_fs_test(int request, void* arg) {
     }
     case USB_FS_OPEN: {
       auto* params = static_cast<usb_fs_open*>(arg);
-      assert(endpoint && !fs_open && params->ep_no == 0x81 && params->ep_index == 0);
-      assert(params->max_frames == 1 && params->max_bufsize == 32);
+      assert(endpoint && !fs_open && params->ep_no == endpoint_id && params->ep_index == 0);
+      assert(params->max_frames == 1 && params->max_bufsize == packet_size);
       if (route == Route::Usbd || route == Route::Denied || route == Route::NoModule) {
         errno = EPERM;
         return -1;
       }
-      params->max_packet_length = route == Route::ShortPacket ? 16 : 32;
+      params->max_packet_length = route == Route::ShortPacket ? 16 : packet_size;
       fs_open = true;
       break;
     }
     case USB_FS_START:
-      assert(fs_open && !pending && *endpoint->pLength == 32 && endpoint->nFrames == 1);
+      assert(fs_open && !pending && *endpoint->pLength == packet_size && endpoint->nFrames == 1);
       assert(endpoint->timeout == 500 && endpoint->flags == 3 && !endpoint->aFrames);
       if (route == Route::StartError) { errno = EIO; return -1; }
       pending = true;
@@ -48,7 +52,7 @@ static int usb_fs_test(int request, void* arg) {
       endpoint->status = n < 0 ? USB_ERR_CANCELLED : n == 0 ? USB_ERR_TIMEOUT : 0;
       endpoint->aFrames = n > 0 ? 1 : 0;
       *endpoint->pLength = n > 0 ? n : 0;
-      if (route == Route::TransferError) *endpoint->pLength = 33;
+      if (route == Route::TransferError) *endpoint->pLength = packet_size + 1;
       break;
     }
     case USB_FS_STOP:
@@ -110,10 +114,10 @@ extern "C" int sceKernelDlsym(int module, const char* name, void** out) {
     auto* desc = static_cast<usb_device_descriptor*>(out);
     desc->bLength = 18;
     desc->bDescriptorType = 1;
-    desc->idVendor[0] = 0x30;
-    desc->idVendor[1] = 0x14;
-    desc->idProduct[0] = 0x48;
-    desc->idProduct[1] = 0x47;
+    desc->idVendor[0] = expected_vid & 255;
+    desc->idVendor[1] = expected_vid >> 8;
+    desc->idProduct[0] = expected_pid & 255;
+    desc->idProduct[1] = expected_pid >> 8;
     return 0;
   });
   if (!strcmp(name, "sceUsbdOpen")) return resolve([](void* d, void** out) -> int {
@@ -124,13 +128,13 @@ extern "C" int sceKernelDlsym(int module, const char* name, void** out) {
     return 0;
   });
   if (!strcmp(name, "sceUsbdClaimInterface")) return resolve([](void* h, int index) -> int {
-    assert(usbd_open && !registered && h == usb_list[2] && index == 0);
+    assert(usbd_open && !registered && h == usb_list[2] && index == interface_id);
     if (route == Route::Denied) return -3;
     usbd_claimed = true;
     return 0;
   });
   if (!strcmp(name, "sceUsbdReleaseInterface")) return resolve([](void* h, int index) -> int {
-    assert(usbd_claimed && h == usb_list[2] && index == 0);
+    assert(usbd_claimed && h == usb_list[2] && index == interface_id);
     usbd_claimed = false;
     return 0;
   });
@@ -140,7 +144,7 @@ extern "C" int sceKernelDlsym(int module, const char* name, void** out) {
   });
   if (!strcmp(name, "sceUsbdInterruptTransfer"))
     return resolve([](void* h, uint8_t input, uint8_t* out, int size, int* got, unsigned timeout) -> int {
-      assert(h == usb_list[2] && input == 0x81 && usbd_claimed && size == 32 && timeout == 8);
+      assert(h == usb_list[2] && input == endpoint_id && usbd_claimed && unsigned(size) == packet_size && timeout == 8);
       ++interrupts;
       *got = static_cast<int>(fake_input(out, size));
       if (*got < 0) return errno == EAGAIN ? -7 : -4;

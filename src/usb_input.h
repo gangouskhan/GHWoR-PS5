@@ -1,5 +1,5 @@
-// Private to usb_ps5.cpp. Two standard interrupt-IN APIs for the original
-// wired Xplorer. The caller has already matched the full XUSB interface.
+// Private to usb_ps5.cpp. HID and two interrupt-IN APIs for identified guitars.
+// The caller has already matched the active HID or XUSB interface.
 #pragma once
 
 #include "gh/guitar.h"
@@ -85,53 +85,66 @@ struct Usbd {
 };
 }  // namespace usb_detail
 
-class XplorerInput {
+class UsbInput {
  public:
-  XplorerInput() = default;
-  XplorerInput(const XplorerInput&) = delete;
-  XplorerInput& operator=(const XplorerInput&) = delete;
-  ~XplorerInput() {
+  UsbInput(uint16_t vid, uint16_t pid, usb_detail::InputEndpoint endpoint)
+      : vid_(vid), pid_(pid), input_(endpoint) {}
+  UsbInput(const UsbInput&) = delete;
+  UsbInput& operator=(const UsbInput&) = delete;
+  ~UsbInput() {
+    if (hid_fd_ >= 0) close(hid_fd_);
     close_fs();
     if (device_) {
-      if (claimed_) api_->release(device_, 0);
+      if (claimed_) api_->release(device_, input_.interface_id);
       api_->close_device(device_);
     }
     if (api_) api_->exit();
   }
 
-  const char* route() const { return api_ ? "USBD" : "USB FS"; }
+  bool hid() const { return hid_fd_ >= 0; }
+  const char* route() const { return hid() ? "System HID" : api_ ? "USBD" : "USB FS"; }
   bool service() const { return api_ != nullptr; }
 
   bool begin(int control, const char* path, unsigned bus, unsigned address, bool service_first,
-             int direct_error, char* details, size_t capacity) {
+             bool try_hid, int direct_error, char* details, size_t capacity) {
+    if (!guitar_name(vid_, pid_) || !input_.packet || input_.packet > sizeof(bytes_) ||
+        input_.address < 0x81 || input_.address > 0x8f) return false;
     char fs[42] = "skipped", service[64] = "skipped";
+    char system[30] = "skipped";
     bool ok = false;
-    if (!service_first) {
+    if (!service_first && try_hid && !is_xplorer(vid_, pid_))
+      ok = begin_hid(control, system);
+    if (!ok && !service_first && !replaced_) {
       ok = begin_fs(control, path, fs);
       if (!ok) close_fs();
     }
     if (!ok && !replaced_) ok = begin_service(bus, address, service);
-    snprintf(details, capacity, "Xplorer %u.%u ep=81 direct=%d usb_fs=%s%s usbd=%s",
-             bus, address, direct_error, read_only_ ? "read-only/" : "", fs, service);
+    snprintf(details, capacity, "%s %u.%u if=%u ep=%02x packet=%u direct=%d usb_fs=%s%s usbd=%s hid=%s",
+             guitar_name(vid_, pid_), bus, address, input_.interface_id, input_.address, input_.packet,
+             direct_error, read_only_ ? "read-only/" : "", fs, service, system);
     return ok;
   }
 
   // Returns a packet length or a negative errno. Never returns data from a
   // cancelled transfer or from a different interface.
   int receive(uint8_t* out) {
+    if (hid()) {
+      const auto size = read(hid_fd_, out, input_.packet);
+      return size < 0 ? -errno : static_cast<int>(size);
+    }
     if (device_) {
       int got = 0;
-      const int rc = api_->interrupt(device_, kIn, out, kPacket, &got, 8);
+      const int rc = api_->interrupt(device_, input_.address, out, input_.packet, &got, 8);
       if (rc == -7) return -EAGAIN;  // libusb timeout
       if (rc) { transfer_error_ = rc; return -EIO; }
-      if (got < 0 || got > kPacket) return -EIO;
+      if (got < 0 || got > input_.packet) return -EIO;
       return got ? got : -EAGAIN;
     }
     usb_fs_complete done{};
     if (ioctl(fs_fd_, USB_FS_COMPLETE, &done) < 0)
       return errno == EBUSY ? -EAGAIN : -errno;
     pending_ = false;
-    if (done.ep_index || ep_.aFrames > 1 || length_ > sizeof(bytes_)) return -EIO;
+    if (done.ep_index || ep_.aFrames > 1 || length_ > input_.packet) return -EIO;
     if (ep_.status && ep_.status != USB_ERR_TIMEOUT) {
       transfer_error_ = ep_.status;
       return ep_.status == USB_ERR_CANCELLED ? -ENODEV : -EIO;
@@ -144,12 +157,12 @@ class XplorerInput {
   int transfer_error() const { return transfer_error_; }
 
  private:
-  static constexpr uint8_t kIn = 0x81;
-  static constexpr int kPacket = usb_detail::kXplorerPacket;
-  int fs_fd_ = -1, transfer_error_ = 0;
+  const uint16_t vid_, pid_;
+  const usb_detail::InputEndpoint input_;
+  int hid_fd_ = -1, fs_fd_ = -1, transfer_error_ = 0;
   bool initialized_ = false, opened_ = false, pending_ = false, replaced_ = false, read_only_ = false;
   usb_fs_endpoint ep_{};
-  uint8_t bytes_[kPacket]{};
+  uint8_t bytes_[sizeof(UsbReport::data)]{};
   void* buffer_ = bytes_;
   uint32_t length_ = 0;
   const usb_detail::Usbd* api_ = nullptr;
@@ -157,7 +170,7 @@ class XplorerInput {
   bool claimed_ = false;
 
   bool submit() {
-    length_ = sizeof(bytes_);
+    length_ = input_.packet;
     ep_.aFrames = 0;
     ep_.status = 0;
     usb_fs_start start{};
@@ -177,13 +190,55 @@ class XplorerInput {
     fs_fd_ = -1;
   }
 
+  // Ask only for the system driver already attached to this guitar's HID
+  // interface. Do not probe other HID devices or accept arbitrary path text.
+  int hid_unit(int control) const {
+    char description[128]{};
+    usb_gen_descriptor query{};
+    query.ugd_data = description;
+    query.ugd_maxlen = sizeof(description) - 1;
+    query.ugd_iface_index = input_.index;
+    if (ioctl(control, USB_GET_IFACE_DRIVER, &query) != 0) return -errno;
+    if (strncmp(description, "uhid", 4)) return -ENODEV;
+    unsigned unit = 0, pos = 4;
+    while (pos < 7 && description[pos] >= '0' && description[pos] <= '9')
+      unit = unit * 10 + unsigned(description[pos++] - '0');
+    if (pos == 4 || (description[pos] && description[pos] != ':') ||
+        (pos > 5 && description[4] == '0')) return -ENODEV;
+    return int(unit);
+  }
+
+  bool begin_hid(int control, char (&result)[30]) {
+    const int unit = hid_unit(control);
+    if (unit < 0) {
+      snprintf(result, sizeof(result), "driver(%d)", -unit);
+      return false;
+    }
+    char path[32];
+    snprintf(path, sizeof(path), "/dev/uhid%d", unit);
+    hid_fd_ = open(path, O_RDONLY | O_NONBLOCK);
+    if (hid_fd_ < 0) {
+      snprintf(result, sizeof(result), "open(%d)", errno);
+      return false;
+    }
+    uint16_t vid = 0, pid = 0;
+    if (!usb_detail::identify(control, vid, pid) || vid != vid_ || pid != pid_ ||
+        hid_unit(control) != unit) {
+      replaced_ = true;
+      snprintf(result, sizeof(result), "changed");
+      return false;
+    }
+    snprintf(result, sizeof(result), "active");
+    return true;
+  }
+
   bool begin_fs(int control, const char* path, char (&result)[42]) {
     auto fail = [&](const char* step, int error) {
       snprintf(result, sizeof(result), "%s(%d)", step, error);
       return false;
     };
     // FreeBSD libusb opens a separate read/write transfer handle. We only
-    // submit interrupt IN on 0x81. No device writes or configuration changes.
+    // submit interrupt IN on the verified endpoint. No device writes or configuration changes.
     fs_fd_ = open(path, O_RDWR | O_NONBLOCK);
     if (fs_fd_ < 0 && (errno == EACCES || errno == EPERM)) {
       // Some hosts also support interrupt IN with just read access.
@@ -193,8 +248,8 @@ class XplorerInput {
     }
     if (fs_fd_ < 0) return fail("handle", errno);
     uint16_t vid = 0, pid = 0;
-    if (!usb_detail::identify(control, vid, pid) || !is_xplorer(vid, pid) ||
-        !usb_detail::identify(fs_fd_, vid, pid) || !is_xplorer(vid, pid)) {
+    if (!usb_detail::identify(control, vid, pid) || vid != vid_ || pid != pid_ ||
+        !usb_detail::identify(fs_fd_, vid, pid) || vid != vid_ || pid != pid_) {
       replaced_ = true;
       return fail("changed", ENODEV);
     }
@@ -204,13 +259,13 @@ class XplorerInput {
     if (ioctl(fs_fd_, USB_FS_INIT, &init) != 0) return fail("init", errno);
     initialized_ = true;
     usb_fs_open request{};
-    request.max_bufsize = kPacket;
+    request.max_bufsize = input_.packet;
     request.max_frames = 1;
-    request.ep_no = kIn;
+    request.ep_no = input_.address;
     if (ioctl(fs_fd_, USB_FS_OPEN, &request) != 0) return fail("open", errno);
     opened_ = true;
-    if (request.max_frames != 1 || request.max_bufsize < kPacket ||
-        (request.max_packet_length && request.max_packet_length != kPacket))
+    if (request.max_frames != 1 || request.max_bufsize < input_.packet ||
+        (request.max_packet_length && request.max_packet_length != input_.packet))
       return fail("packet", EINVAL);
     ep_.ppBuffer = &buffer_;
     ep_.pLength = &length_;
@@ -253,7 +308,7 @@ class XplorerInput {
       usb_device_descriptor desc{};
       rc = api.descriptor(d, &desc);
       if (rc || desc.bLength != sizeof(desc) || desc.bDescriptorType != UDESC_DEVICE ||
-          !is_xplorer(UGETW(desc.idVendor), UGETW(desc.idProduct))) {
+          UGETW(desc.idVendor) != vid_ || UGETW(desc.idProduct) != pid_) {
         if (!rc) rc = -4;
         break;
       }
@@ -262,7 +317,7 @@ class XplorerInput {
     }
     api.free_list(list, 1);
     if (rc || !device_) return fail("device", rc);
-    rc = api.claim(device_, 0);
+    rc = api.claim(device_, input_.interface_id);
     if (rc) return fail("claim", rc);
     claimed_ = true;
     snprintf(result, sizeof(result), "active");

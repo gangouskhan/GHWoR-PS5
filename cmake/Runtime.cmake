@@ -65,7 +65,8 @@ target_include_directories(ghwor_text PRIVATE ${RECOMP_LAUNCHER_INCLUDE_DIRS}
     "${PORT}/launcher" "${PORT}/src" "${PORT}/res")
 
 include("${CMAKE_CURRENT_LIST_DIR}/Link.cmake")
-add_library(gh_platform STATIC src/graphics.cpp src/ps5_title.cpp src/profile.cpp src/rex_guitar.cpp src/usb_ps5.cpp src/guitar.cpp)
+add_library(gh_platform STATIC src/registration.cpp src/registration_ps5.cpp
+    src/graphics.cpp src/ps5_title.cpp src/profile.cpp src/rex_guitar.cpp src/usb_ps5.cpp src/guitar.cpp)
 target_include_directories(gh_platform PUBLIC include)
 target_link_libraries(gh_platform PUBLIC rexapp)
 add_executable(runtime_probe EXCLUDE_FROM_ALL tests/runtime_smoke.cpp)

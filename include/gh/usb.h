@@ -6,7 +6,8 @@
 
 namespace gh {
 
-class XplorerInput;
+class UsbInput;
+enum class UsbRoute : uint8_t { direct, fs, usbd, hid };
 
 struct UsbReport {
   uint16_t vid = 0;
@@ -31,13 +32,23 @@ class UsbGuitar {
   bool connected() const noexcept { return connected_; }
   const char* status() const noexcept { return status_; }
   const char* details() const noexcept { return details_; }
+  // Last recognised ID is also available when opening its endpoint failed.
+  uint16_t vendor() const noexcept { return detected_vid_; }
+  uint16_t product() const noexcept { return detected_pid_; }
+  uint16_t detected_location() const noexcept { return detected_location_; }
+  UsbRoute route() const noexcept;
+  void prefer(uint16_t vid, uint16_t pid, UsbRoute method) noexcept {
+    preferred_vid_ = vid;
+    preferred_pid_ = pid;
+    preferred_ = method;
+  }
   bool access_denied() const noexcept { return access_denied_; }
 
  private:
   void scan(std::span<const uint16_t> claimed) noexcept;
   int open_input(int control, const char* control_path, unsigned bus, unsigned address) noexcept;
   void close_input() noexcept;
-  XplorerInput* alternate_ = nullptr;
+  UsbInput* alternate_ = nullptr;
   int fd_ = -1;
   uint16_t location_ = 0;
   uint16_t vid_ = 0;
@@ -46,10 +57,13 @@ class UsbGuitar {
   bool connected_ = false;
   bool access_denied_ = false;
   bool yield_reader_ = false;
+  uint16_t detected_vid_ = 0, detected_pid_ = 0, detected_location_ = 0;
+  uint16_t preferred_vid_ = 0, preferred_pid_ = 0;
+  UsbRoute preferred_ = UsbRoute::direct;
   uint16_t prefer_service_ = 0;
   uint64_t deadline_ms_ = 0;
   char status_[80] = "Waiting for USB guitar";
-  char details_[192]{};
+  char details_[224]{};
 };
 
 namespace usb_detail {
@@ -90,34 +104,48 @@ inline uint8_t xplorer_endpoint(const uint8_t* config, size_t length) noexcept {
   return guitar && input && output ? 1 : 0;
 }
 
+struct InputEndpoint {
+  uint8_t interface_id = 0;
+  uint8_t address = 0;
+  uint16_t packet = 0;
+  uint8_t index = 0;
+};
+
 // USB 2.0, sections 9.6.3, 9.6.5 and 9.6.6. Parse the entire descriptor
 // chain before accepting a node. Composite guitars can have audio inputs.
 // Return the interrupt IN endpoint number (zero denotes no usable endpoint).
-inline uint8_t guitar_endpoint(const uint8_t* config, size_t length) noexcept {
+inline uint8_t guitar_endpoint(const uint8_t* config, size_t length,
+                                InputEndpoint* result = nullptr) noexcept {
+  if (result) *result = {};
   if (!config || length < 9 || config[0] != 9 || config[1] != 2 ||
       length != static_cast<size_t>(config[2] | (config[3] << 8))) {
     return 0;
   }
   bool hid = false;
-  uint8_t endpoint = 0;
+  uint8_t interface_id = 0;
+  unsigned interfaces = 0;
+  InputEndpoint endpoint{};
   for (size_t i = 9; i < length;) {
     const uint8_t* d = config + i;
     if (d[0] < 2 || d[0] > length - i) return 0;
     if (d[1] == 4) {  // interface, default alternate setting, non-boot HID
       if (d[0] < 9) return 0;
+      if (d[3] == 0 && ++interfaces > 255) return 0;
+      interface_id = d[2];
       hid = d[3] == 0 && d[4] != 0 && d[5] == 3 && d[6] == 0 && d[7] == 0;
     } else if (d[1] == 5 && hid) {
       if (d[0] < 7) return 0;
       const unsigned packet = d[4] | (d[5] << 8);
       if (d[2] > 0x80 && d[2] <= 0x8f && (d[3] & 3) == 3 &&
           packet >= kReportSize && packet <= sizeof(UsbReport::data)) {
-        if (endpoint != 0) return 0;  // no guessing between interfaces
-        endpoint = d[2] & 0x0f;
+        if (endpoint.address) return 0;  // no guessing between interfaces
+        endpoint = {interface_id, d[2], static_cast<uint16_t>(packet), uint8_t(interfaces - 1)};
       }
     }
     i += d[0];
   }
-  return endpoint;
+  if (result) *result = endpoint;
+  return endpoint.address & 0x0f;
 }
 
 }  // namespace usb_detail

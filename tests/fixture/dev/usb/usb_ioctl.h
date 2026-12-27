@@ -9,7 +9,7 @@ struct usb_gen_descriptor {
   void* ugd_data;
   uint16_t ugd_maxlen;
   uint16_t ugd_actlen;
-  uint8_t ugd_config_index;
+  uint8_t ugd_config_index, ugd_iface_index;
 };
 #define UDESC_DEVICE 1
 #define USB_UNCONFIG_INDEX 0xff
@@ -17,6 +17,7 @@ struct usb_gen_descriptor {
 #define USB_GET_FULL_DESC 1000
 #define USB_SET_RX_SHORT_XFER 1001
 #define USB_GET_CONFIG 1002
+#define USB_GET_IFACE_DRIVER 1003
 #define UGETW(field) ((field)[0] | ((field)[1] << 8))
 
 // Subset of the PS5 SDK structures used by the interrupt reader.

@@ -23,7 +23,9 @@ int main() {
       7, 5, 0x81, 3, 64, 0, 4,
   };
   CHECK(guitar_endpoint(nullptr, sizeof(config)) == 0);
-  CHECK(guitar_endpoint(config, sizeof(config)) == 1);
+  gh::usb_detail::InputEndpoint input;
+  CHECK(guitar_endpoint(config, sizeof(config), &input) == 1);
+  CHECK(input.interface_id == 3 && input.index == 1 && input.address == 0x81 && input.packet == 64);
   uint8_t data[sizeof(config)];
   for (size_t length = 0; length < sizeof(config); ++length) {
     memcpy(data, config, sizeof(data));

@@ -61,7 +61,7 @@ dirent* readdir_test(DIR*) {
 }
 int open_test(const char* path, int flags) {
   if (flags == (O_RDWR | O_NONBLOCK)) {
-    assert(xbox() && route != Route::Direct);
+    assert(route != Route::Direct);
     assert(!strcmp(path, numbered ? "/dev/usb/1.2.0" : "/dev/ugen1.2"));
     if (route == Route::Denied || route == Route::NoModule || route == Route::ReadOnly) {
       errno = EACCES;
@@ -81,9 +81,14 @@ int open_test(const char* path, int flags) {
     id_reads = 0;
     return 23;
   }
-  assert(!strcmp(path, "/dev/usb/1.2.1"));
+  if (!strcmp(path, "/dev/uhid15")) {
+    assert(!xbox() && (route == Route::SystemHid || route == Route::HidChanged));
+    ++opened;
+    return 26;
+  }
+  assert(!strcmp(path, endpoint_id == 0x85 ? "/dev/usb/1.2.5" : "/dev/usb/1.2.1"));
   assert(device != Device::Other);
-  if (device == Device::Busy || (xbox() && route != Route::Direct)) {
+  if (device == Device::Busy || route != Route::Direct) {
     errno = EACCES;
     return -1;
   }
@@ -91,7 +96,7 @@ int open_test(const char* path, int flags) {
   return 24;
 }
 int close_test(int fd) {
-  assert(fd == 23 || fd == 24 || fd == 25);
+  assert(fd == 23 || fd == 24 || fd == 25 || fd == 26);
   if (fd == 25) assert(!endpoint);
   --opened;
   assert(opened >= 0);
@@ -105,10 +110,10 @@ int ioctl_test(int fd, int req, void* ptr) {
     auto& dd = *static_cast<usb_device_descriptor*>(ptr);
     dd.bLength = 18;
     dd.bDescriptorType = 1;
-    dd.idVendor[0] = 0x6f;
-    dd.idVendor[1] = 0x0e;
-    dd.idProduct[0] = 0x49;
-    dd.idProduct[1] = 0x02;
+    dd.idVendor[0] = expected_vid & 255;
+    dd.idVendor[1] = expected_vid >> 8;
+    dd.idProduct[0] = expected_pid & 255;
+    dd.idProduct[1] = expected_pid >> 8;
     if (xbox()) {
       dd.idVendor[0] = 0x30;
       dd.idVendor[1] = 0x14;
@@ -118,6 +123,16 @@ int ioctl_test(int fd, int req, void* ptr) {
     if (device == Device::Other || (device == Device::Mismatch && id_reads > 1) ||
         (fd == 25 && route == Route::Changed))
       dd.idVendor[0] = 0;
+    return 0;
+  }
+  if (req == USB_GET_IFACE_DRIVER) {
+    auto& query = *static_cast<usb_gen_descriptor*>(ptr);
+    assert(!xbox() && fd == 23 && query.ugd_iface_index == 1);
+    const char* value = route == Route::SystemHid || route == Route::HidChanged ?
+        (route == Route::HidChanged && id_reads > 1 ? "uhid16" : "uhid15: <guitar>") :
+        "uhid0/../unrelated";
+    assert(query.ugd_maxlen > strlen(value));
+    strcpy(static_cast<char*>(query.ugd_data), value);
     return 0;
   }
   if (req == USB_GET_CONFIG) {
@@ -136,8 +151,9 @@ int ioctl_test(int fd, int req, void* ptr) {
       gd.ugd_actlen = sizeof(xplorer_config);
       return 0;
     }
-    const uint8_t cfg[]{9, 2, 25, 0, 1, 1, 0, 0x80, 50, 9,  4, 3, 0,
-                        1, 3, 0,  0, 0, 7, 5, 0x81, 3,  64, 0, 1};
+    const uint8_t cfg[]{9, 2, 41, 0, 2, 1, 0, 0x80, 50,
+                        9, 4, 0, 0, 1, 1, 2, 0, 0, 7, 5, 0x83, 1, 64, 0, 1,
+                        9, 4, 3, 0, 1, 3, 0, 0, 0, 7, 5, endpoint_id, 3, 64, 0, 1};
     assert(gd.ugd_maxlen >= sizeof(cfg));
     assert(gd.ugd_config_index == 0xff);
     memcpy(gd.ugd_data, cfg, sizeof(cfg));
@@ -149,7 +165,7 @@ int ioctl_test(int fd, int req, void* ptr) {
   return 0;
 }
 ssize_t read_test(int fd, void* p, size_t length) {
-  assert(fd == 24 && (xbox() ? length == 32 : (length == 64 && device == Device::Actual)));
+  assert((fd == 24 || (fd == 26 && route == Route::SystemHid)) && (xbox() ? length == 32 : (length == 64 && device == Device::Actual)));
   return fake_input(p, length);
 }
 static ssize_t fake_input(void* p, size_t length) {
@@ -184,8 +200,10 @@ static ssize_t fake_input(void* p, size_t length) {
     return 20;
   }
   data[0] = transfer == Transfer::Valid ? 0x01 : 0x07;
-  data[8] = 0x0f;
-  data[43] = 0x0b;
+  const bool ps4 = expected_pid == 0x024a || expected_pid == 0x8510 || expected_pid == 0x5500 ||
+                   expected_pid == 0x1500 || expected_pid == 0x8500;
+  data[ps4 ? 5 : 8] = 0x0f;
+  data[ps4 ? 46 : 43] = 0x0b;
   return length;
 }
 
@@ -214,12 +232,14 @@ int main(int argc, char** argv) {
   {
     gh::UsbGuitar u;
     gh::UsbReport r;
+    expected_vid = 0x0e6f; expected_pid = 0x0249;
     device = Device::Other;
     assert(!u.poll(r) && !u.connected() && opened == 0 && cfg_reads == 0);
     assert(!u.poll(r) && enumerated == 1);
-    device = Device::Busy;
+    device = Device::Busy; route = Route::Changed;
     now_ms_test += 1000;
     assert(!u.poll(r) && !u.connected() && opened == 0 && in_reads == 0);
+    route = Route::Direct;
     device = Device::DirectoryError;
     now_ms_test += 1000;
     assert(!u.poll(r) && !u.connected() && opened == 0 && in_reads == 0);
@@ -265,6 +285,7 @@ int main(int argc, char** argv) {
     assert(u.poll(r) && u.connected() && opened == 1);
   }
   assert(opened == 0);
+  expected_vid = 0x1430; expected_pid = 0x4748;
   for (auto kind : {Device::Xplorer, Device::NumberedOnly}) {
     device = kind;
     startup = 0;
@@ -337,5 +358,51 @@ int main(int argc, char** argv) {
     assert(guitar.poll(r) && guitar.connected() && strstr(guitar.status(), "via USBD"));
   }
   assert(!endpoint && !module_ok && !opened);
+  // Composite PlayStation instruments have audio on other interfaces.
+  // Require the HID interface number and packet size from their descriptor.
+  device = Device::Actual;
+  interface_id = 3;
+  packet_size = 64;
+  for (const uint32_t id : {0x0e6f0249, 0x0e6f024a, 0x36511600, 0x36515600, 0x36511500, 0x36515500,
+                            0x36518600, 0x36518610, 0x36518500, 0x36518510, 0x39585600, 0x39585500}) {
+    expected_vid = id >> 16;
+    expected_pid = id & 65535;
+    endpoint_id = expected_vid == 0x3651 ? 0x85 : 0x81;
+    for (Route method : {Route::SystemHid, Route::HidChanged, Route::Fs, Route::Usbd, Route::Denied, Route::Changed}) {
+      route = method;
+      gh::UsbGuitar guitar;
+      gh::UsbReport r;
+      const int opens = device_opens;
+      const bool ok = guitar.poll(r);
+      assert(guitar.vendor() == expected_vid && guitar.product() == expected_pid);
+      assert(strstr(guitar.details(), "if=3") && strstr(guitar.details(), "packet=64"));
+      if (method == Route::Denied || method == Route::Changed || method == Route::HidChanged) {
+        assert(!ok && !guitar.connected() && !opened && !endpoint && !module_ok);
+        if (method != Route::Denied) assert(opens == device_opens);
+        continue;
+      }
+      assert(ok && r.size == 64 && guitar.connected() && !guitar.access_denied());
+      gh::GuitarState state;
+      assert(gh::decode_guitar(r.vid, r.pid, r.data, r.size, state) && state.frets == 11);
+      assert(guitar.route() == (method == Route::SystemHid ? gh::UsbRoute::hid : method == Route::Fs ? gh::UsbRoute::fs : gh::UsbRoute::usbd));
+    }
+    for (const auto chosen : {gh::UsbRoute::fs, gh::UsbRoute::usbd}) {
+      route = chosen == gh::UsbRoute::fs ? Route::Fs : Route::Usbd;
+      gh::UsbGuitar remembered;
+      gh::UsbReport r;
+      remembered.prefer(expected_vid, expected_pid, chosen);
+      assert(remembered.poll(r) && remembered.route() == chosen);
+      assert(strstr(remembered.details(), "direct=0"));
+    }
+    {
+      route = Route::SystemHid;
+      gh::UsbGuitar different;
+      gh::UsbReport r;
+      // A setting for a different guitar must not skip the new HID reader.
+      different.prefer(0x1430, 0x4748, gh::UsbRoute::usbd);
+      assert(different.poll(r) && different.route() == gh::UsbRoute::hid);
+    }
+    assert(!endpoint && !module_ok && !opened);
+  }
   puts("mocked PS5 driver passed");
 }

@@ -1,6 +1,8 @@
 #include "gh/install_screen.h"
+#include "gh/registration.h"
 #include "gh/panel_font.h"
 
+#include <algorithm>
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -196,6 +198,55 @@ struct Panel {
     text(left + 64, 930, "D-pad to choose     Cross to save and play     Circle to cancel", 4, cream, true);
   }
 
+  void instrument(const guitar::PanelState& s) const {
+    // This screen follows Disc Setup, so the existing background is static.
+    clear_message();
+    for (int y = 215; y < 834; ++y)
+      rect(80, y, column - 80, 1, frame[y * Video::width]);
+    for (int y = 80; y < 143; ++y)
+      rect(615, y, 740, 1, frame[y * Video::width]);
+    text(618, 91, "GUITAR SETUP", 5, amber);
+    constexpr Color colors[] = {0x59ed90, 0xff625d, 0xffdc4a, 0x63adff, 0xff913e};
+    constexpr char letter[] = "GRYBO";
+    constexpr Color soft = 0xc8d0d8;
+    text(left, 253, "INPUT MONITOR", 5, cream);
+    for (unsigned n = 0; n < 5; ++n) {
+      const int x = left + 113 * int(n);
+      const bool down = s.frets & (1u << n);
+      const char key[] = {letter[n], 0};
+      rect(x, 341, 96, 113, colors[n]);
+      if (!down) rect(x + 4, 345, 88, 105, 0x131921);
+      text(x + 28, 367, key, 8, down ? 0x121720 : colors[n]);
+    }
+    for (int n = 0; n < 2; ++n) {
+      const int x = left + 282*n;
+      const bool on = s.strum == (n ? 1 : -1);
+      rect(x, 492, 266, 73, on ? mint : 0x323c47);
+      text(x + 24, 516, n ? "STRUM DOWN" : "STRUM UP", 3, on ? 0x18201e : soft);
+    }
+    for (int n = 0; n < 2; ++n) {
+      const int y = 635 + 106*n;
+      text(left, y, n ? "TILT" : "WHAMMY", 4, soft);
+      rect(left + 169, y, 378, 25, 0x38434e);
+      rect(left + 169, y, std::clamp(n ? s.tilt : s.whammy, 0, 255) * 378 / 255,
+           25, n ? mint : amber);
+    }
+    const auto lines = [&](int x, int y, int size, const char* line, Color color, int limit) {
+      Lines message(line, (right - x) / (size * 6), limit);
+      for (int i = 0; i < message.count; ++i)
+        text(x, y + i*size*10, message.text[i], size, color, size < 6);
+    };
+    lines(column, 250, 4, s.heading, mint, 1);
+    lines(column, 329, 7, s.action, cream, 2);
+    lines(column, 500, 4, s.detail, soft, 3);
+    for (int i = 0; i < 10; ++i)
+      rect(column + i*110, 660, 100, 13, unsigned(i) < s.stage ? mint :
+           unsigned(i) == s.stage ? amber : 0x394452);
+    lines(column, 718, 4, s.result, amber, 3);
+    text(left, 926, ">", 4, amber);
+    lines(left + 64, 907, 4, s.commands, cream, 2);
+  }
+
   void message(const char* title, const char* detail, int percent, const char* hint) const {
     clear_message();
     const int size = title && strlen(title) > 22 ? 6 : 8;
@@ -237,6 +288,12 @@ void InstallScreen::show(const char* title, const char* detail, int percent, con
 void InstallScreen::graphics(render::Mode choice, render::Mode saved) {
   if (!video_.pixels()) return;
   Panel{video_.pixels()}.graphics(choice, saved);
+  flip();
+}
+
+void InstallScreen::instrument(const guitar::PanelState& state) {
+  if (!video_.pixels()) return;
+  Panel{video_.pixels()}.instrument(state);
   flip();
 }
 

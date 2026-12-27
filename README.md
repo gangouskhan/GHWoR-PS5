@@ -2,9 +2,11 @@
 
 # Guitar Hero: Warriors of Rock — Ultimate Edition for PS5
 
-An unofficial native PS5 homebrew port of [Gustavo Garcia and the GHWoR team's Ultimate Edition 2.2.0](https://github.com/ElGuslml/GHWoR-Ultimate-Edition). Play offline with a DualSense or compatible guitar. Import six additional tracklists into Quickplay+ and keep progress separate for each local PS5 user.
+An unofficial native PS5 homebrew port of [Gustavo Garcia and the GHWoR team's Ultimate Edition 2.2.0](https://github.com/ElGuslml/GHWoR-Ultimate-Edition). Play offline with a DualSense or compatible guitar. Import optional Xbox 360 discs into Quickplay+ and keep progress separate for each local PS5 user.
 
-**[Download the PS5 app](https://github.com/gangouskhan/GHWoR-PS5/releases/download/v1.0.0/GHWoR-PS5-v1.0.0-native.zip)** · [Release notes](https://github.com/gangouskhan/GHWoR-PS5/releases/latest) · [Installation guide](docs/console.md) · [Troubleshooting](docs/console.md#storage-and-troubleshooting)
+**[Download v1.1.0 for PS5](https://github.com/gangouskhan/GHWoR-PS5/releases/download/v1.1.0/GHWoR-PS5-v1.1.0-native.zip)** · [Release notes](https://github.com/gangouskhan/GHWoR-PS5/releases/tag/v1.1.0) · [Installation guide](docs/console.md) · [Troubleshooting](docs/console.md#storage-and-troubleshooting)
+
+**New in v1.1.0** — Import 189 song entries from Guitar Hero II, Guitar Hero III and Aerosmith, plus 321 character looks from eight games. [How to select imported characters](#how-to-select-imported-characters)
 
 > [!IMPORTANT]
 > You need a PS5 homebrew setup that launches directory-style native apps and your own compatible Xbox 360 **Warriors of Rock** ISO. Choose the **native ZIP** under Releases. GitHub's source archives contain the port code. The player package includes the recompiled code and runtime. It contains no disc images, original game executable, music, charts or installed game assets.
@@ -23,26 +25,50 @@ Extract the native ZIP. Copy the **`PPSA98683`** folder from `data/homebrew/` to
 3. Refresh the homebrew list and launch the **Guitar Hero: Warriors of Rock** tile. Let Disc Setup finish. Leave enough space for the ISOs, about 6 GiB for the base installation, and extra space for imported songs.
 4. Choose **Quickplay+** to browse imported songs, or start **Quest** to play the Warriors of Rock campaign.
 
-**Updating from a test build?** Close the app and replace only `PPSA98683` in its current location. Keep `/data/ghwor/` intact. That folder holds the installation, shared songs, settings, shader cache and local saves. Switch PS5 users and restart the app to change the save owner. These saves are managed by the app and do not sync to PS Plus.
+**Updating the app?** Close the app and replace only `PPSA98683` in its current location. Keep `/data/ghwor/` intact. That folder holds the installation, shared songs, settings, shader cache and local saves. Switch PS5 users and restart the app to change the save owner. These saves are managed by the app and do not sync to PS Plus.
 
-## Song imports
+## Song and character imports
 
-**One base game, six optional tracklists.** You need the Xbox 360 version of **Guitar Hero: Warriors of Rock**. Put any of these Xbox 360 ISOs in `/data/ghwor/isos/` alongside it, or add them later with the app closed. Launch the tile and let Disc Setup finish. The app installs the base game first, then imports supported songs into the shared library.
+**Updating from v1.0.0?** Replace only the app folder. Keep `/data/ghwor/` intact. Put any optional ISO you removed back in `/data/ghwor/isos/` if you want its characters. Disc Setup checks songs and characters separately. It can add the cast without reinstalling your tracklist or resetting scores. You can do this one disc at a time.
 
-| Optional Xbox 360 disc | Tracklist entries |
-| --- | ---: |
-| Guitar Hero World Tour | 86 |
-| Guitar Hero: Metallica | 49 |
-| Guitar Hero Smash Hits | 48 |
-| Guitar Hero: Van Halen | 47 |
-| Guitar Hero 5 | 85 |
-| Band Hero | 65 |
+On first install, put your **Warriors of Rock** Xbox 360 ISO in the same directory. You can add optional discs now or later. Finish transferring the files with the app closed, then launch the tile. The PS5 converts the files locally. It never deletes an ISO.
 
-Find the imports in **Quickplay+**. Look for a song from the disc in the song list. The game merges duplicate song IDs, so the number of new entries can be lower than the table total. Imports add songs only. They leave Quest, characters, venues and instruments unchanged. The PS5 importer uses the discs directly and omits separate desktop export-pack corrections.
+| Optional Xbox 360 disc | Songs | Character looks |
+| --- | ---: | ---: |
+| Guitar Hero II | 74 | Unsupported |
+| Guitar Hero III: Legends of Rock | 73 | 75 |
+| Guitar Hero: Aerosmith | 42 | 154 |
+| Guitar Hero World Tour | 86 | 9 |
+| Guitar Hero: Metallica | 49 | 16 |
+| Guitar Hero Smash Hits | 48 | 1 |
+| Guitar Hero: Van Halen | 47 | 8 |
+| Guitar Hero 5 | 85 | 21 |
+| Band Hero | 65 | 37 |
 
-**Guitar Hero II, Guitar Hero III: Legends of Rock and Guitar Hero: Aerosmith** supply no songs or characters in this port. Disc Setup quietly skips them. If you already uploaded them, you can remove those copies from the PS5 with the app closed.
+**Find the songs** in **Quickplay+**. Sort by **Source** and use the yellow **Jump** prompt (Triangle on DualSense) to switch games. Imported songs are available immediately. Keep earning stars and setting high scores as usual. Quest and existing rewards are unchanged. Duplicate song IDs can reduce the number of new entries.
 
-**Freeing space after installation** — First launch the base game and check each imported tracklist in Quickplay+. Close the game, then remove only the verified ISO copies from `/data/ghwor/isos/` if you want the space back. Keep your original backups for reinstallation. Leave `assets/` and `userdata/` intact. The installer never deletes an ISO.
+### How to select imported characters
+
+**Imported characters do not appear when you first create a profile.** The initial **Choose a rocker** screen shows only the 20 starting rockers. If you already have a profile, go straight to step 2.
+
+1. Pick any starting rocker and finish creating your profile.
+2. Open **Quickplay+** and select your player card in the lobby.
+3. Select **Change Rocker**, then choose the game, rocker and outfit.
+4. Select **Accept** to confirm.
+
+The Rocker Creator also groups imported looks by game. Each outfit counts as one look.
+
+### Import details and storage
+
+**Guitar Hero II, Guitar Hero III and Aerosmith** provide guitar and bass or rhythm charts across the four difficulties. They add no playable drum or vocal charts. The app generates stage cues and estimates the difficulty bars. GH II requires the matching retail Xbox 360 disc layout and uses one arrangement per song, choosing the co-op version when needed for the second part. The three GH III battles play as ordinary tracks. The six later tracklists still use the original disc importer without separate desktop export packs.
+
+**Aerosmith** includes both Joe Perry battle arrangements. The importer leaves out a developer test and the end credits copy of “Kings and Queens”. Its 154 looks belong to 20 character groups. **Smash Hits** adds Mario Greendale, the one standalone character model on that disc. The other rockers use Create-a-Rocker profiles.
+
+**Guitar Hero II audio** — The app decodes the instruments and backing track together in advance to reduce playback pops and keep notes in sync. Existing imports use the improvement automatically.
+
+**Import totals** — The nine optional discs provide 569 song entries and 321 character looks. Disc Setup counts only new imports on each run. If a transfer was interrupted, leave the original ISO in `/data/ghwor/isos/` and launch the app again to retry.
+
+**Storage** — With all ten ISOs already transferred, allow 28 GiB free on internal storage for a clean install. If the base game and all six v1.0.0 song packs are installed, allow 5 GiB for the three older libraries and eight character packs. Add 2 GiB if you still need the Smash Hits songs. After checking the songs and characters in-game, close the app and remove only the verified ISO copies from `/data/ghwor/isos/` if you want the space back. Keep your original backups. The installation, `assets/` and `userdata/` stay in place.
 
 ## DualSense controls
 
@@ -102,8 +128,9 @@ See [building from source](BUILDING.md) and [reporting a problem](CONTRIBUTING.m
 
 This is an unofficial PS5 adaptation of **[GHWoR: Ultimate Edition 2.2.0](https://github.com/ElGuslml/GHWoR-Ultimate-Edition)** by **Gustavo Garcia (ElGuslml) and the GHWoR contributors**. Their original recompilation, fixes and features make this port possible.
 
-- [GXNova Launcher](https://github.com/ElGuslml/GXNovaLauncher) provides the disc reader, song conversion and library indexing. [NativeXRenderer](https://github.com/ElGuslml/NativeXRenderer) supplies shared interfaces and the [AMD FSR 1](https://github.com/GPUOpen-Effects/FidelityFX-FSR) headers.
+- [GXNova Launcher](https://github.com/ElGuslml/GXNovaLauncher) provides the disc reader, song and character conversion and library indexing. [NativeXRenderer](https://github.com/ElGuslml/NativeXRenderer) supplies shared interfaces and the [AMD FSR 1](https://github.com/GPUOpen-Effects/FidelityFX-FSR) headers.
 - [ReXGlue](https://github.com/ElGuslml/rexglue-sdk), [ReXGlue for PS5](https://github.com/renan-marcel/rexglue-sdk-ps5), [PS5 Payload SDK](https://github.com/ps5-payload-dev/sdk), [Prospero platform support](https://github.com/mihawk-99/PS5_PayloadSDK), [PS5 Mesa](https://github.com/mihawk-99/PS5_Mesa) and [PS5 Native App Boilerplate](https://github.com/drakmor/ps5-native-app-boilerplate) provide the runtime, rendering and application foundations.
+- [Onyx and ArkTool](https://github.com/mtolly/onyx), [vgmstream](https://github.com/vgmstream/vgmstream) and [FFmpeg](https://ffmpeg.org/) support the older disc formats and audio playback.
 - Thanks to [PlasticBand](https://github.com/TheNathannator/PlasticBand) and the Linux HID contributors for documenting guitar reports. The [guitar guide](docs/guitars.md) lists the sources and device IDs.
 
 See the [original team](AUTHORS.md), [required credits](NOTICES.md), [GPL v3 license](LICENSE), [additional terms](ADDITIONAL-TERMS.md) and [third-party notices](THIRD_PARTY_NOTICES.md). Guitar Hero and the original game content belong to their respective rights holders. This fan port is unaffiliated with the original publisher and platform owners.

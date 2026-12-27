@@ -4,6 +4,8 @@
 #include <cstdio>
 #include <fstream>
 #include <memory>
+#include <optional>
+#include <sstream>
 #include <stdexcept>
 #include <utility>
 #include <vector>
@@ -172,8 +174,55 @@ void sync_index(const Path& home, const Notify& notify) {
   if (fs::exists(backup)) fs::remove_all(backup);
 }
 
+bool regular(const Path& file, bool nonempty = true) {
+  return !fs::is_symlink(file) && fs::is_regular_file(file) && (!nonempty || fs::file_size(file));
+}
+
+bool complete(const Path& pack, const Tracklist& game, bool characters) {
+  if (fs::is_symlink(pack) || !fs::is_directory(pack)) return false;
+  if (!characters)
+    return game.legacy() ? regular(pack / "library.txt") : regular(pack / "songs.txt", false);
+  auto archive = pack;
+  for (auto* folder : {"files", "data", "pak", "archive"}) {
+    archive /= folder;
+    if (fs::is_symlink(archive) || !fs::is_directory(archive)) return false;
+  }
+  const auto stem = "cas_imported_" + game.source;
+  return regular(pack / "mod.toml") && regular(archive / (stem + ".txt")) &&
+         regular(archive / (stem + ".pak.xen")) && regular(archive / (stem + ".pab.xen"));
+}
+
+// Append only the new pack's name. Preserve PC mod order, BOM, comments
+// and CRLF. A failed write must never truncate the previous enabled list.
+void enable_pack(const Path& home, const std::string& folder) {
+  const Path list = home / "userdata/Mods/enabled.txt";
+  const Path fresh = home / ".install/enable-characters.txt";
+  require(!fs::is_symlink(list) && !fs::is_symlink(fresh), "Unexpected mod list link");
+  std::string text;
+  if (fs::exists(list)) {
+    require(regular(list, false) && fs::file_size(list) <= (1u << 20), "Unexpected mod list");
+    std::ifstream in(list, std::ios::binary);
+    text.resize(fs::file_size(list));
+    require(bool(in.read(text.data(), text.size())), "Cannot read enabled.txt");
+    std::istringstream lines(text);
+    std::string line;
+    while (std::getline(lines, line)) {
+      if (line.starts_with("\xEF\xBB\xBF")) line.erase(0, 3);
+      auto first = line.find_first_not_of(" \t\r");
+      if (first != std::string::npos &&
+          line.substr(first, line.find_last_not_of(" \t\r") + 1 - first) == folder) return;
+    }
+  }
+  if (!text.empty() && text.back() != '\n') text += '\n';
+  std::ofstream out(fresh, std::ios::binary);
+  out << text << folder << '\n';
+  out.close();
+  require(out.good(), "Cannot enable character pack");
+  fs::rename(fresh, list);
+}
+
 Result run(const Path& home, const Notify& notify, Version version,
-           decltype(&convert) importer = convert) {
+           decltype(&convert) importer = convert, decltype(&convert_characters) cast = convert_characters) {
   Result result;
   auto warn = [&](std::string title, std::string text) {
     ++result.warnings;
@@ -209,8 +258,8 @@ Result run(const Path& home, const Notify& notify, Version version,
           }
         } else {
           const auto game = identify(id);
-          if (game.songs > 0) extras.emplace_back(path, game);
-          else notify({Kind::log, game.name, "Skipped - no song import for this disc"});
+          if (!game.source.empty()) extras.emplace_back(path, game);
+          else notify({Kind::log, game.name, "Skipped - unsupported disc"});
         }
       } catch (const std::exception& e) {
         warn(path.filename().string(), e.what());
@@ -224,36 +273,56 @@ Result run(const Path& home, const Notify& notify, Version version,
     for (const char* rel : {"userdata", "userdata/0000000000000000",
          "userdata/0000000000000000/41560883", "userdata/0000000000000000/41560883/00000002"})
       directory(home / rel);
+    bool new_dlc = false;
     for (const auto& [path, game] : extras) {
-      const auto final = content(home) / game.folder;
-      const auto stage = home / ".install" / game.folder;
-      if (fs::exists(final) || fs::is_symlink(final)) {
-        if (fs::is_directory(final) && !fs::is_symlink(final) && fs::is_regular_file(final / "songs.txt"))
-          notify({Kind::log, game.name, "Already imported"});
-        else warn(game.name, "Existing package is incomplete. Move it aside to retry.");
-        continue;
-      }
-      bool staged = false;
-      try {
-        const Disc disc = inspect(path, version, game.id);
-        staging_area(stage);
-        staged = true;
-        notify({Kind::progress, game.name, "Preparing tracklist", 0});
-        const int songs = importer(game, disc.path, disc.image, assets, stage, notify);
-        require(songs == game.songs && fs::is_regular_file(stage / "songs.txt"),
-                "Incomplete tracklist");
-        fs::rename(stage, final);
-        result.songs += songs;
-        ++result.imported;
-        notify({Kind::log, game.name, std::to_string(songs) + " songs installed"});
-      } catch (const std::exception& e) {
-        std::error_code ignored;
-        if (staged && !fs::is_symlink(stage, ignored)) fs::remove_all(stage, ignored);
-        warn(game.name, e.what());
-      }
+      // Do not read the whole ISO when both installations are current.
+      // In particular a v1.0.0 songs.txt says nothing about the cast.
+      std::optional<Disc> disc;
+      auto install_part = [&](bool characters) {
+        const std::string folder = characters ? "imported-" + game.source : game.folder;
+        const auto stage = home / ".install" / folder;
+        const auto final = characters ? home / "userdata/Mods" / folder : game.song_path(home);
+        bool staged = false;
+        try {
+          if (characters || game.legacy()) directory(final.parent_path());
+          if (fs::exists(final) || fs::is_symlink(final)) {
+            require(complete(final, game, characters), "Existing folder is incomplete. Move it aside to retry.");
+            notify({Kind::log, game.name, characters ? "Characters already installed" : "Songs already installed"});
+            return;
+          }
+          if (!disc) disc = inspect(path, version, game.id);
+          staging_area(stage);
+          staged = true;
+          notify({Kind::progress, game.name, characters ? "Preparing characters" : "Preparing tracklist", 0});
+          const auto convert_part = characters ? cast : importer;
+          const int count = convert_part(game, disc->path, disc->image, assets, stage, notify);
+          require(count > 0 && (characters || count == game.songs) &&
+                  complete(stage, game, characters), characters ? "Incomplete character pack" : "Incomplete tracklist");
+          // On loss of power the engine ignores a listed pack with no files,
+          // and the next ISO scan finishes the installation.
+          if (characters) enable_pack(home, folder);
+          fs::rename(stage, final);
+          staged = false;
+          if (characters) result.looks += count;
+          else {
+            new_dlc |= !game.legacy();
+            result.songs += count;
+            ++result.imported;
+          }
+          const char* detail = !characters ? " songs installed" :
+                               count == 1 ? " character look installed" : " character looks installed";
+          notify({Kind::log, game.name, std::to_string(count) + detail});
+        } catch (const std::exception& e) {
+          std::error_code ignored;
+          if (staged && !fs::is_symlink(stage, ignored)) fs::remove_all(stage, ignored);
+          warn(std::string(game.name) + (characters ? " characters" : " songs"), e.what());
+        }
+      };
+      install_part(false);
+      if (game.characters()) install_part(true);
     }
     try {
-      if (result.imported) notify({Kind::progress, "Updating Quickplay+", "Combining song indexes"});
+      if (new_dlc) notify({Kind::progress, "Updating Quickplay+", "Combining song indexes"});
       sync_index(home, notify);
     } catch (const std::exception& e) {
       warn("Song index incomplete", e.what());
@@ -277,8 +346,8 @@ Result prepare(const Path& home, const Notify& notify) {
 #ifdef GH_INSTALL_TEST
 // A tiny fake XEX for the synthetic test. No runtime version override ships.
 Result prepare_fixture(const Path& home, const Notify& notify, uint64_t size, uint32_t crc,
-                       decltype(&convert) importer) {
-  return run(home, notify, {size, crc}, importer);
+                       decltype(&convert) importer, decltype(&convert_characters) cast) {
+  return run(home, notify, {size, crc}, importer, cast);
 }
 #endif
 }  // namespace gh::install

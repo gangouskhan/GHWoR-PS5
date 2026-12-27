@@ -28,14 +28,14 @@ constexpr char controls[] =
 
 // Log before static initialization. A failed constructor cannot open boot.log.
 void preinit() {
-  sceKernelDebugOutText(0, "[GHWoR] v1.0.0 native app entry, starting constructors\n");
+  sceKernelDebugOutText(0, "[GHWoR] v1.1.0 native app entry, starting constructors\n");
   ps5_fp_ieee();
 }
 __attribute__((section(".preinit_array"), used)) void (*const early)() = preinit;
 
 // compiler-rt detects CPU features at priority 90.
 __attribute__((constructor(101))) void cpu_ready() {
-  sceKernelDebugOutText(0, "[GHWoR] v1.0.0 CPU initialization complete\n");
+  sceKernelDebugOutText(0, "[GHWoR] v1.1.0 CPU initialization complete\n");
 }
 
 class BootLog {
@@ -79,7 +79,8 @@ bool setup(BootLog& log, gh::InstallScreen& screen) {
               "Keep the console on and leave your ISO files in place.");
   log.write("Scanning /data/ghwor/isos");
   auto result = gh::install::prepare(home, [&](const gh::install::Event& e) {
-    if (e.kind != Kind::progress || e.percent <= 0 || e.percent == 100)
+    if (e.kind != Kind::progress || e.percent <= 0 || e.percent == 100 ||
+        (e.detail.starts_with("1 of ") && e.detail.ends_with(" songs")))
       log.write((e.title + " - " + e.detail).c_str());
     if (e.kind == Kind::warning) warning = e;
     if (e.kind == Kind::error) error = e;
@@ -93,14 +94,19 @@ bool setup(BootLog& log, gh::InstallScreen& screen) {
   if (!result.ready) {
     display(error, controls);
   } else {
-    const bool added = result.installed || result.imported;
+    const bool added = result.installed || result.imported || result.looks;
     const char* hint = result.warnings
         ? "Keep any failed ISOs and check /data/ghwor/logs/boot.log."
-        : added ? "After checking the game and songs, close the app to remove verified ISOs from the PS5. Keep backups."
-                : "Find imported songs in Quickplay+. Add more discs to /data/ghwor/isos/ before launch.";
+        : added ? "Quickplay+ for songs. Finish profile setup, then use Change Rocker in the lobby."
+                : "Add more discs to /data/ghwor/isos/ before launch.";
+    std::string summary;
+    if (result.songs) summary = std::to_string(result.songs) + " songs";
+    if (result.looks) {
+      if (!summary.empty()) summary += " and ";
+      summary += std::to_string(result.looks) + (result.looks == 1 ? " character look" : " character looks");
+    }
     display({Kind::progress, "Disc setup complete",
-             result.songs ? std::to_string(result.songs) + " songs imported. Check Quickplay+." :
-                            "Warriors of Rock is installed.", 100}, hint);
+             summary.empty() ? "Warriors of Rock is installed." : summary + " imported.", 100}, hint);
     std::this_thread::sleep_for(added ? 3800ms : 400ms);
   }
   return result.ready;
@@ -175,10 +181,10 @@ void disc_setup(BootLog& log, gh::InstallScreen& screen) {
 }  // namespace
 
 int main(int argc, char** argv) {
-  sceKernelDebugOutText(0, "[GHWoR] v1.0.0 native main reached\n");
+  sceKernelDebugOutText(0, "[GHWoR] v1.1.0 native main reached\n");
   try {
     BootLog log;
-    log.write("GHWoR PS5 v1.0.0 (Ultimate Edition 2.2.0). Opening the display.");
+    log.write("GHWoR PS5 v1.1.0 (Ultimate Edition 2.2.0). Opening the display.");
     gh::InstallScreen screen;
     if (!screen.open()) {
       log.write("Setup display unavailable, refusing to start an invisible installation");

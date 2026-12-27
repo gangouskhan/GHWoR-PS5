@@ -100,6 +100,12 @@ def verify_guest(path, segments):
         if len(parts) == 3 and re.fullmatch(r"[0-9a-fA-F]+", parts[0]):
             symbols[parts[2]] = int(parts[0], 16)
     verify_cpu_startup(path, symbols)
+    # PS5 reports SYSTEM_ILLEGAL_FUNCTION_CALL on the first XMA reopen
+    # if vgmstream uses its descriptor duplication optimization.
+    bank = tool("llvm-objdump", "-d", "--disassemble-symbols=stdio_open", path)
+    require("<stdio_open>:" in bank and not re.search(r"<dup[23]?(?:@[^>]*)?>", bank),
+            "Disc bank reopen must use independent buffered file handles")
+    print("Verified the linked audio reader does not call dup on reopen")
     # The PS5 native CRT calls exit() on return. The shell closes this title.
     entry = tool("llvm-objdump", "-d", "--disassemble-symbols=main", path)
     require("<main>:" in entry and not re.search(r"\bretq?\s*$", entry, re.M),

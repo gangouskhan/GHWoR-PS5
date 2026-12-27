@@ -12,7 +12,8 @@
 #include <unistd.h>
 
 namespace gh::install {
-Result prepare_fixture(const Path&, const Notify&, uint64_t, uint32_t, decltype(&convert) = convert);
+Result prepare_fixture(const Path&, const Notify&, uint64_t, uint32_t, decltype(&convert) = convert,
+                       decltype(&convert_characters) = convert_characters);
 }
 
 namespace {
@@ -127,6 +128,10 @@ int synthetic_pack(const Tracklist& game, const Path& source, const iso::Image& 
   assert(fs::is_regular_file(assets / "default.xex"));
   assert(staging == assets.parent_path() / ".install" / game.folder);
   assert(!fs::exists(content(assets.parent_path()) / game.folder));
+  if (game.legacy()) {
+    write(staging / "library.txt", {'[', ']'});
+    return game.songs;
+  }
   if (game.id == 0x4156081A) {
     assert(game.songs == 86);
     write(staging / "cdl101_text.pak.xen", index_pak({42, 43}));
@@ -136,6 +141,22 @@ int synthetic_pack(const Tracklist& game, const Path& source, const iso::Image& 
   }
   write(staging / "songs.txt", {});
   return game.songs;
+}
+int synthetic_cast(const Tracklist& game, const Path&, const iso::Image& image,
+                   const Path& assets, const Path& staging, const Notify&) {
+  assert(game.characters() && !image.files.empty());
+  assert(staging == assets.parent_path() / ".install" / ("imported-" + game.source));
+  const auto archive = staging / "files/data/pak/archive";
+  write(staging / "mod.toml", {1, 2});
+  for (auto ext : {".pak.xen", ".pab.xen", ".txt"})
+    write(archive / ("cas_imported_" + game.source + ext), {3, 4});
+  return 3;
+}
+
+int broken_cast(const Tracklist&, const Path&, const iso::Image&,
+                const Path&, const Path& stage, const Notify&) {
+  write(stage / "mod.toml", {1});
+  return 1;  // A truncated pack must not become visible to the title.
 }
 }  // namespace
 
@@ -161,20 +182,18 @@ int main() {
   write(marker, {});
   const auto empty = prepare(home, note);
   assert(!empty.ready && !empty.warnings && fs::file_size(marker) == 0);
-  // Identifying other titles never triggers a failed-import warning, a
-  // conversion or a character pack. The base game is still required.
-  disc(inbox / "B.iso", 0x415607E7);
+  // A header-only scan recognizes older discs before the base is available.
+  disc(inbox / "unknown.iso", 0x00001111);
   disc(inbox / "arbitrary.ISO", 0x415607F7);
-  disc(inbox / "C.iso", 0x41560819);
-  const auto untouched = read(inbox / "arbitrary.ISO");
   events.clear();
-  const auto ignored = run();
-  assert(!ignored.ready && !ignored.warnings && !ignored.imported && !ignored.songs);
+  const auto pending = run();
+  assert(!pending.ready && !pending.warnings && !pending.imported && !pending.songs && !pending.looks);
   assert(events.back().title == "Warriors of Rock required");
   assert(std::count_if(events.begin(), events.end(), [](const Event& e) {
-    return e.kind == Kind::log && e.detail.starts_with("Skipped - no song import");
-  }) == 3);
+    return e.kind == Kind::log && e.detail == "Skipped - unsupported disc";
+  }) == 1);
   assert(!fs::exists(content(home)));
+  fs::remove(inbox / "arbitrary.ISO");
   disc(inbox / "z.anyname.ISO", kWarriors);
   disc(inbox / "bad.iso.partial", kWarriors);
   // The public game entry must reject the test executable.
@@ -182,9 +201,9 @@ int main() {
   disc(inbox / "A.iso", 0x41560840);  // valid ID, deliberately missing track data
   events.clear();
   const auto first = run();
-  assert(first.ready && first.installed && first.warnings == 1 && !first.imported);
+  assert(first.ready && first.installed && first.warnings == 2 && !first.imported);
   assert(std::any_of(events.begin(), events.end(), [](const Event& e) {
-    return e.kind == Kind::log && e.title == "ISO files found" && e.detail == "5";
+    return e.kind == Kind::log && e.title == "ISO files found" && e.detail == "3";
   }));
   assert(read(home / "assets/default.xex") == xex);
   assert(read(home / "assets/data/compressed/pak/qb.pab.xen") == base_pab());
@@ -198,33 +217,83 @@ int main() {
     assert(profile.songs > 0 && profile.folder.starts_with("imported-songs-"));
     std::cout << profile.name << " " << profile.songs << "\n";
   }
-  assert(!identify(0x415607F7).songs && !identify(0x415607E7).songs);
+  assert(identify(0x415607F7).songs == 73 && identify(0x415607F7).characters());
+  assert(identify(0x415607E7).songs == 74 && !identify(0x415607E7).characters());
+  assert(identify(0x41560819).legacy() && identify(0x41560819).characters() &&
+         identify(0x41560819).songs == 42);
+  assert(identify(0x4156083E).songs == 48 && identify(0x4156083E).characters());
   // Add a pack before the base ISO in filename order, then add a second
   // without the base ISO. The same title appearing twice must import once.
   const Path a = content(home) / "imported-songs-ghwt", b = content(home) / "imported-songs-gh5";
   fs::remove(inbox / "A.iso");
   assert(!run().warnings && fs::is_empty(content(home)));
-  assert(read(inbox / "arbitrary.ISO") == untouched);
   write(inbox / "truncated.iso", {1,2,3});
   assert(run().warnings == 1);  // Unreadable images still get real errors.
   fs::remove(inbox / "truncated.iso");
   fs::remove_all(home / "assets");
   disc(inbox / "01.iso", 0x4156081A);
   disc(inbox / "02.iso", 0x4156081A);
-  auto import = [&] { return prepare_fixture(home, note, xex.size(), crc, synthetic_pack); };
-  const auto single = import();
+  auto import = [&] { return prepare_fixture(home, note, xex.size(), crc, synthetic_pack, synthetic_cast); };
+  // Simulate a v1.0.0 install where both song packs predate cast support.
+  const auto song_only = [&] {
+    return prepare_fixture(home, note, xex.size(), crc, synthetic_pack, broken_cast);
+  };
+  const auto single = song_only();
   assert(single.ready && single.installed && single.songs == 86 && single.imported == 1);
-  assert(!single.warnings && fs::exists(a / "songs.txt") && !fs::exists(content(home) / kIndex));
+  assert(single.warnings == 2 && fs::exists(a / "songs.txt") && !fs::exists(content(home) / kIndex));
+  const auto mods = home / "userdata/Mods", enabled = mods / "enabled.txt";
+  assert(!fs::exists(mods / "imported-ghwt") && !fs::exists(home / ".install/imported-ghwt"));
+  assert(!fs::exists(enabled));
+  const auto old_song = a / "cdl101_text.pak.xen";
+  const auto old_stamp = fs::last_write_time(old_song);
+  const auto old_bytes = read(old_song);
+  const auto sentinel = home / "userdata/profiles/12345678/clonehero/scores.txt";
+  write(sentinel, {3,1,4});
+  const std::string original = "# active packs\r\nexternal-pack";
+  write(enabled, {original.begin(), original.end()});
+  auto upgrade = import();
+  assert(upgrade.ready && upgrade.looks == 3 && !upgrade.imported && !upgrade.songs && !upgrade.warnings);
+  assert(fs::last_write_time(old_song) == old_stamp && read(old_song) == old_bytes);
+  assert(fs::exists(mods / "imported-ghwt/files/data/pak/archive/cas_imported_ghwt.txt"));
+  auto enabled_bytes = read(enabled);
+  assert(std::string(enabled_bytes.begin(), enabled_bytes.end()) == original + "\nimported-ghwt\n");
+  auto repeat = run();
+  assert(!repeat.warnings && !repeat.looks && !repeat.imported && read(enabled) == enabled_bytes);
+  // A working cast can also survive a failed song conversion.
+  disc(inbox / "03.iso", 0x415607F7);
+  const auto only_cast = prepare_fixture(home, note, xex.size(), crc, convert, synthetic_cast);
+  assert(only_cast.looks == 3 && !only_cast.imported && only_cast.warnings == 1);
+  const auto legacy = home / "userdata/legacy";
+  assert(!fs::exists(legacy / "gh3") && fs::exists(mods / "imported-gh3"));
+  disc(inbox / "04.iso", 0x415607E7);
+  disc(inbox / "05.iso", 0x41560819);
+  const auto unchanged = read(inbox / "04.iso");
+  auto earlier = import();
+  assert(earlier.ready && earlier.looks == 3 && earlier.imported == 3 && earlier.songs == 74 + 73 + 42 && !earlier.warnings);
+  for (const char* source : {"gh2", "gh3", "gha"}) assert(fs::exists(legacy / source / "library.txt"));
+  assert(!fs::exists(mods / "imported-gh2"));
+  assert(read(inbox / "04.iso") == unchanged);
+  repeat = run();
+  assert(repeat.ready && !repeat.warnings && !repeat.songs && !repeat.looks && !repeat.imported);
+  assert(read(sentinel) == Bytes({3,1,4}));
+  // Check that a blocked character list cannot overwrite a player file.
+  fs::rename(enabled, mods / "retained-list");
+  fs::create_symlink(sentinel, enabled);
+  disc(inbox / "06.iso", 0x4156083E);
+  auto blocked = prepare_fixture(home, note, xex.size(), crc, convert, synthetic_cast);
+  assert(blocked.ready && blocked.warnings == 2 && read(sentinel) == Bytes({3,1,4}));
+  assert(!fs::exists(mods / "imported-ghsh"));
+  fs::remove(enabled);
+  fs::rename(mods / "retained-list", enabled);
+  for (auto* file : {"03.iso", "04.iso", "05.iso", "06.iso"}) fs::remove(inbox / file);
   fs::remove(inbox / "z.anyname.ISO");
   disc(inbox / "A.iso", 0x41560840);
   const auto second = import();
   for (const auto& e : events) if (e.kind != Kind::progress) std::cerr << e.title << " " << e.detail << "\n";
   assert(second.ready && !second.installed && second.warnings == 0 && second.imported == 1);
-  assert(second.songs == 85 && fs::exists(b / "songs.txt"));
+  assert(second.songs == 85 && second.looks == 3 && fs::exists(b / "songs.txt"));
   assert(!run().imported);
-  assert(read(inbox / "arbitrary.ISO") == untouched);
-  for (const char* ignored_name : {"B.iso", "arbitrary.ISO", "C.iso"})
-    fs::remove(inbox / ignored_name);
+  fs::remove(inbox / "unknown.iso");
   const auto index = content(home) / kIndex;
   const auto text = index / "cdl2147483647_text.pak.xen";
   const auto merged = read(text);
@@ -256,6 +325,35 @@ int main() {
   assert(read(home / "ghwor.toml") == Bytes({1,2,3}));
   assert(read(home / "ghwor_options.toml") == Bytes({4,5,6}));
   assert(!fs::exists(app / "userdata") && !fs::exists(app / "assets"));
+  // An existing Smash Hits tracklist must acquire its cast even if a
+  // different disc has a short catalog. Retry only the missing songs.
+  const auto mixed = root / "mixed";
+  fs::create_directories(mixed / "isos");
+  fs::copy(home / "assets", mixed / "assets", fs::copy_options::recursive);
+  disc(mixed / "isos/a.iso", 0x41560819);
+  disc(mixed / "isos/b.iso", 0x4156083E);
+  const auto existing = content(mixed) / "imported-songs-ghsh/songs.txt";
+  write(existing, {4, 8});
+  const auto stamp = fs::last_write_time(existing);
+  const auto incomplete = +[](const Tracklist& game, const Path&, const iso::Image&, const Path&,
+                              const Path& stage, const Notify&) {
+    assert(game.source == "gha");
+    write(stage / "library.txt", {1});
+    return 41;
+  };
+  auto partial = prepare_fixture(mixed, note, xex.size(), crc, incomplete, synthetic_cast);
+  assert(partial.ready && partial.warnings == 1 && !partial.imported && partial.looks == 6);
+  assert(fs::exists(mixed / "userdata/Mods/imported-ghsh/mod.toml"));
+  assert(!fs::exists(mixed / "userdata/legacy/gha"));
+  // RC2 could stop on the first bank reopen, leaving an empty manifest
+  // and a bank in staging. A retry must rebuild only the unfinished pack.
+  const auto interrupted = mixed / ".install/imported-songs-gha";
+  write(interrupted / "library.txt", {});
+  write(interrupted / "gha_00000000.fsb.xen", {1, 2, 3});
+  auto repaired = prepare_fixture(mixed, note, xex.size(), crc, synthetic_pack, broken_cast);
+  assert(repaired.ready && !repaired.warnings && !repaired.looks && repaired.songs == 42);
+  assert(!fs::exists(interrupted) && !fs::exists(mixed / "userdata/legacy/gha/gha_00000000.fsb.xen"));
+  assert(read(existing) == Bytes({4, 8}) && fs::last_write_time(existing) == stamp);
   const auto broken = root / "conflict";
   write(broken, {1});
   assert(!prepare(broken, note).ready && events.back().kind == Kind::error);

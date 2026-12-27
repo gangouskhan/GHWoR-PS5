@@ -1,0 +1,205 @@
+--- a/src/clonehero_songs.cpp
++++ b/src/clonehero_songs.cpp
+@@ -45,7 +45,9 @@
+ // in gh_songlist has no encryption_type: get_song_encryption_type gives 0 and SAP_Load the loader's scheme 0, GH5's
+ // (the bank's key made from its file name; local_docs/97).
+ //
+-// ghwor.clonehero_songs = false: nothing is added (the game as it ships).
++// On PS5, Disc Setup also installs legacy/<source>/library.txt under app.user_root.
++// These are shared disc imports. ghwor.clonehero_songs only controls the separate
++// desktop library. The player's own score table stays under kernel.profile_root.
+ //
+ // The game finds a struct's component by walking every component (a $global reference without a name is walked too):
+ // sub_82395C20 (a value by key, the last match), sub_82395A60 (the scripts' "struct.key", the last match), sub_823956F8
+@@ -79,12 +81,14 @@
+ #include <atomic>
+ #include <bit>
+ #include <cctype>
++#include <cmath>
+ #include <cstdio>
+ #include <cstdlib>
+ #include <cstring>
+ #include <filesystem>
+ #include <fstream>
+ #include <functional>
++#include <iterator>
+ #include <map>
+ #include <mutex>
+ #include <string>
+@@ -146,13 +150,18 @@
+ std::vector<Song> g_songs;  // the library read by CreateProvider, used by Register
+ std::unordered_set<uint32_t> g_keys;  // their keys (Register)
+ 
+-// The sources: Clone Hero's songs, Rock Band's and World Tour: Definitive Edition's, each when it has any.
++// Disc imports use one Quickplay+ source each, without nested playlists.
++// Keep these globals distinct from the disc's own and the DLC indexer's.
+ struct Source {
+-  const char *key, *name, *list, *props;  // the library's source=, the list's heading, our globals
++  const char *key, *name, *list, *props;
++  bool disc = false;
+ };
+ constexpr Source kSources[] = {{"", "Clone Hero", "clonehero_songlist", "clonehero_songlist_props"},
+                                {"rockband", "Rock Band", "rockband_songlist", "rockband_songlist_props"},
+-                               {"wtde", "WT:DE", "wtde_songlist", "wtde_songlist_props"}};
++                               {"wtde", "WT:DE", "wtde_songlist", "wtde_songlist_props"},
++                               {"gh2", "Guitar Hero II", "legacy_gh2_songlist", "legacy_gh2_songlist_props", true},
++                               {"gh3", "Guitar Hero III: Legends of Rock", "legacy_gh3_songlist", "legacy_gh3_songlist_props", true},
++                               {"gha", "Guitar Hero: Aerosmith", "legacy_gha_songlist", "legacy_gha_songlist_props", true}};
+ 
+ // A song's place in kSources; a source this version does not know is not listed (-1).
+ int SourceOf(const Song& song) {
+@@ -169,10 +178,6 @@
+ std::array<std::atomic<uint32_t>, kPropsStructs> g_props{};
+ std::array<std::unordered_map<uint32_t, uint32_t>, kPropsStructs> g_props_index;  // the last component of a key
+ std::array<std::unordered_map<uint32_t, uint32_t>, kPropsStructs> g_props_first;  // the first
+-
+-std::filesystem::path LibraryPath() {
+-  return ghwor::SettingValue<std::filesystem::path>("app.user_root", {}) / "clonehero" / "library.txt";
+-}
+ 
+ // The singers the player chose (GH Warriors of Rock Launcher, Custom > Songs), over the library's own.
+ void ApplyChosenSingers(const std::filesystem::path& path, std::vector<Song>& songs) {
+@@ -192,7 +197,35 @@
+   }
+ }
+ 
+-std::vector<Song> ReadLibrary(const std::filesystem::path& path) {
++// Bind generated legacy rows after parsing the block so field order is immaterial.
++// The chart and its matching bank always live beside the per-game manifest.
++bool DiscFiles(Song& song, const Source& source, const std::filesystem::path& folder) {
++  const std::string prefix = std::string(source.key) + "_";
++  if (!song.id.starts_with(prefix) || song.id.size() != prefix.size() + 8 ||
++      song.id.find_first_not_of("0123456789abcdefABCDEF", prefix.size()) != std::string::npos ||
++      song.files.size() != 1 || !song.audio.rate || !song.audio.frames || !song.audio.gain_given) return false;
++  const std::string chart = song.id + "_song.pak.xen";
++  const Song::File& file = song.files.front();
++  std::error_code ec;
++  if (file.game_path != "data\\songs\\" + chart || file.host != folder / chart || file.packed_size ||
++      !std::filesystem::is_regular_file(file.host, ec)) return false;
++  song.fields["source"] = source.key;
++  auto& audio = song.audio;
++  if (prefix == "gh2_") {
++    if (!audio.disc_stems.empty() || audio.package.path != song.id + ".ogg" || audio.package.parts.empty() || audio.package.mixes.empty())
++      return false;
++    audio.package.path = folder / audio.package.path;
++    audio.package.PrepareGh2(audio.frames);
++    return true;
++  }
++  const auto bank = folder / (song.id + ".fsb.xen");
++  if (!audio.package.path.empty() || !std::filesystem::is_regular_file(bank, ec) ||
++      !audio.disc_stems.contains("song") || !audio.disc_stems.contains("guitar")) return false;
++  for (const auto& [stem, _] : audio.disc_stems) audio.stems[stem].path = bank;
++  return true;
++}
++
++std::vector<Song> ReadLibrary(const std::filesystem::path& path, const Source* disc = nullptr) {
+   std::vector<Song> songs;
+   std::ifstream in(path, std::ios::binary);
+   std::string line;
+@@ -208,7 +241,24 @@
+     if (songs.empty() || eq == std::string::npos) continue;
+     const std::string key = Trim(line.substr(0, eq));
+     const std::string value = Trim(line.substr(eq + 1));
+-    if (key == "file") {
++    if (disc && key == "fsb_stem") {
++      // stem|one-based bank index|level in dB
++      const size_t bar = value.find('|');
++      const std::string stem = value.substr(0, bar);
++      if (bar == std::string::npos || (stem != "guitar" && stem != "bass" && stem != "song" && stem != "preview"))
++        continue;
++      char* end = nullptr;
++      const long index = std::strtol(value.c_str() + bar + 1, &end, 10);
++      if (*end != '|' || index < 1 || index > 64) continue;
++      const char* level = end + 1;
++      const float db = std::strtof(level, &end);
++      if (end == level || *end || !std::isfinite(db)) continue;
++      songs.back().audio.disc_stems[stem] = {int(index), db};
++    } else if (disc && key == "preview_frames") {
++      songs.back().audio.preview_frames = std::strtoull(value.c_str(), nullptr, 10);
++    } else if (disc && (key == "stem" || key == "bank" || key == "stem_part")) {
++      continue;  // host paths belong only to the desktop library
++    } else if (key == "file") {
+       const size_t bar = value.find('|');
+       if (bar == std::string::npos) continue;
+       const size_t size_bar = value.find('|', bar + 1);
+@@ -265,8 +315,27 @@
+       songs.back().fields[key] = value;
+     }
+   }
++  if (disc) {
++    for (Song& s : songs) {
++      if (DiscFiles(s, *disc, path.parent_path())) continue;
++      REXLOG_WARN("[disc songs] Missing or invalid files for {} in {}", s.id, path.string());
++      s.id.clear();
++    }
++  } else {
++    ApplyChosenSingers(path.parent_path() / "singers.txt", songs);
++  }
+   std::erase_if(songs, [](const Song& s) { return s.id.empty(); });
+-  ApplyChosenSingers(path.parent_path() / "singers.txt", songs);
++  return songs;
++}
++
++std::vector<Song> ReadLibraries(const std::filesystem::path& root, bool custom) {
++  std::vector<Song> songs;
++  if (custom) songs = ReadLibrary(root / "clonehero" / "library.txt");
++  for (const auto& source : kSources) {
++    if (!source.disc) continue;
++    auto disc = ReadLibrary(root / "legacy" / source.key / "library.txt", &source);
++    songs.insert(songs.end(), std::make_move_iterator(disc.begin()), std::make_move_iterator(disc.end()));
++  }
+   return songs;
+ }
+ 
+@@ -556,16 +625,10 @@
+ 
+ std::shared_ptr<rex::filesystem::IFileSystemProvider> CreateProvider() {
+   std::lock_guard lock(g_mutex);
+-  g_songs.clear();
+-  if (!ghwor::GetSettings().clonehero_songs.Get()) return nullptr;
+-  const std::filesystem::path path = LibraryPath();
+-  std::error_code ec;
+-  if (!std::filesystem::exists(path, ec)) {
+-    REXLOG_INFO("[clone hero] no library ({})", path.string());
+-    return nullptr;
+-  }
+-  g_songs = ReadLibrary(path);
+-  // A Rock Band song whose package is gone or is another one now: left out until the launcher scans again.
++  const auto root = ghwor::SettingValue<std::filesystem::path>("app.user_root", {});
++  g_songs = ReadLibraries(root, ghwor::GetSettings().clonehero_songs.Get());
++  if (g_songs.empty()) return nullptr;
++  // A missing or incomplete package cannot play. Leave the other sources available.
+   std::erase_if(g_songs, [](const Song& song) {
+     const clonehero_audio::PackageAudio& package = song.audio.package;
+     if (package.path.empty()) return false;
+@@ -603,11 +666,11 @@
+     }
+     REXLOG_INFO("[clone hero] {}: {}, {} Hz, {:.1f} s, gain {:+.1f} dB{}", song.id,
+                 song.audio.package.path.empty() ? std::to_string(song.audio.stems.size()) + " audio files"
+-                                                : "a Rock Band package's audio",
++                                                : "multichannel song audio",
+                 song.audio.rate, double(song.audio.frames) / song.audio.rate, song.audio.gain_db,
+                 song.audio.gain_given ? " (the library's)" : " (measured)");
+   }
+-  REXLOG_INFO("[clone hero] library {}: {} songs, {} files laid over game:", path.string(), g_songs.size(),
++  REXLOG_INFO("[song libraries] {}: {} songs, {} files laid over game:", root.string(), g_songs.size(),
+               provider->files());
+   if (g_songs.empty()) return nullptr;
+   return provider;
+@@ -727,6 +790,7 @@
+       song_lists::Song place;
+       place.checksum = QbKey(song.id);
+       place.source = SourceOf(song);
++      if (place.source >= 0 && kSources[place.source].disc) continue;
+       const std::string list = song.Get("list");
+       for (size_t a = 0; a <= list.size() && !list.empty();) {
+         const size_t b = std::min(list.find('|', a), list.size());
+@@ -737,7 +801,7 @@
+       place.title = song.Get("title");
+       places.push_back(std::move(place));
+     }
+-    song_lists::Build(base, memory, names, places);
++    if (!places.empty()) song_lists::Build(base, memory, names, places);
+     std::unordered_map<uint32_t, std::string> charters;
+     for (const Song& song : g_songs) charters.emplace(QbKey(song.id), song.Get("charter"));
+     song_search::SetCharters(std::move(charters));

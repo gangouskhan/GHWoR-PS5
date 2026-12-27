@@ -41,6 +41,7 @@ if [[ $mode == game ]]; then
     if [[ -s dependencies/rexglue-sdk/out/linux-amd64/librexcodegen.a && -f build/codegen/include/rex/version.h ]]; then
         scripts/test-ps5-song.sh
         scripts/test-rex-profile.sh
+        scripts/test-legacy-scores.sh
         scripts/test-ps5-memory.sh
     fi
     scripts/native-app.sh

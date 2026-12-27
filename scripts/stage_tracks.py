@@ -18,7 +18,11 @@ def stage_tracks(launcher: Path, out: Path):
             # Only the disc conversion entry points are needed. Don't embed
             # supplemental export-pack corrections, charts or DLC resources.
             end = text.index('#include "song_official.inc"')
-            text = text[:end] + "\n}  // namespace launcher\n"
+            # Select the native .note/.perf authoring routines for older
+            # discs, without including any export pack data.
+            custom = text.index("// --- a song of the player's own ", end)
+            after = text.index("// --- the imported songs listed", custom)
+            text = text[:end] + text[custom:after] + "\n}  // namespace launcher\n"
             for table in ["Ghm", "Ghvh", "Ghsh"]:
                 text = replace(text, f"&{table}OfficialTable", "&NoOfficialTable")
             text = replace(text, ' / "PAK" / ', ' / "pak" / ')

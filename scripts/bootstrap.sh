@@ -82,6 +82,8 @@ fi
 
 checkout_pinned rexglue-sdk ElGuslml/rexglue-sdk 31c6649f311f77e6ab456992d7ecaaac42e32109
 checkout_pinned GXNovaLauncher ElGuslml/GXNovaLauncher c16d2d167a61664e3b29776243d9e9c34b0b10f7
+checkout_pinned vgmstream vgmstream/vgmstream d9875b1fff307e4759dfb85e49e3d5e6fb196f7c
+scripts/prepare-media.sh
 checkout_pinned NativeXRenderer ElGuslml/NativeXRenderer 67dfd9ae98e3be27dc92cda08ea191170212c7c6
 checkout_pinned ps5-rex renan-marcel/rexglue-sdk-ps5 2423a30dbd208b16d97d3c10e14ba0dbdc523fc5 2
 git -C dependencies/rexglue-sdk submodule update --init --depth 1 --jobs "$jobs" -- \

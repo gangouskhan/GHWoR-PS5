@@ -1,6 +1,7 @@
 // GXNova owns the conversions and index format. The console adapter exposes
 // files by read-only ISO extents and uses ReXGlue's per-title directory.
 #include "gh/installer.h"
+#include "gh/legacy.h"
 #include "dlc.h"
 #include "dlc_index.h"
 #include "import_versions.h"
@@ -18,6 +19,8 @@ using gh::install::lower;
 namespace launcher {
 const std::vector<SourceGameInfo>& SourceGames() {
   static const std::vector<SourceGameInfo> games = {
+      {SourceGame::kGh3, "gh3", "Guitar Hero III", 0x415607F7},
+      {SourceGame::kGha, "gha", "Guitar Hero Aerosmith", 0x41560819},
       {SourceGame::kGhwt, "ghwt", "Guitar Hero World Tour", 0x4156081A},
       {SourceGame::kGhm, "ghm", "Guitar Hero Metallica", 0x41560830},
       {SourceGame::kGhsh, "ghsh", "Guitar Hero Smash Hits", 0x4156083E},
@@ -98,20 +101,22 @@ class Disc final : public launcher::SourceFiles {
 }  // namespace
 
 Tracklist identify(uint32_t id) {
+  if (id == 0x415607E7) return {id, "Guitar Hero II", "imported-songs-gh2", 74, "gh2"};
   for (const auto& game : launcher::SourceGames()) {
-    if (game.title_id == id)
-      return {id, game.name, launcher::SongFolderName(game.game), launcher::SongCount(game.game)};
+    if (game.title_id != id) continue;
+    // These two catalogs include non-playable rows. Only publish complete
+    // retail libraries after filtering and converting all playable charts.
+    const int count = game.game == launcher::SourceGame::kGh3 ? 73 :
+                      game.game == launcher::SourceGame::kGha ? 42 : launcher::SongCount(game.game);
+    return {id, game.name, launcher::SongFolderName(game.game), count, game.id};
   }
-  const char* name = "Unsupported disc";
-  if (id == 0x415607E7) name = "Guitar Hero II";
-  if (id == 0x415607F7) name = "Guitar Hero III";
-  if (id == 0x41560819) name = "Guitar Hero Aerosmith";
-  return {id, name, {}, 0};
+  return {id, "Unsupported disc", {}, 0, {}};
 }
 
 int convert(const Tracklist& game, const Path& path, const iso::Image& image,
             const Path& assets, const Path& staging, const Notify& notify) {
   const Disc disc(path, image);
+  if (game.legacy()) return legacy::import_disc(disc, game, staging, notify);
   for (const auto& src : launcher::SourceGames()) {
     if (src.title_id != game.id) continue;
     const auto result = launcher::ImportSongs(src.game, disc, assets / "data", staging, {},
@@ -125,6 +130,30 @@ int convert(const Tracklist& game, const Path& path, const iso::Image& image,
     return result.songs;
   }
   throw std::runtime_error("Unrecognized tracklist");
+}
+
+int convert_characters(const Tracklist& game, const Path& path, const iso::Image& image,
+                       const Path& assets, const Path& staging, const Notify& notify) {
+  const Disc disc(path, image);
+  for (const auto& src : launcher::SourceGames()) {
+    if (src.title_id != game.id) continue;
+    launcher::ImportWhat what;
+    what.characters = true;
+    what.instruments = what.highways = what.songs = what.venues = false;
+    int shown = -1;
+    const auto result = launcher::ImportCharacters(src.game, disc, assets / "data/pak/archive",
+        staging, {}, [&](int done, int total) {
+          const int percent = std::clamp(done * 100 / std::max(1, total), 0, 100);
+          if (shown == percent) return;
+          shown = percent;
+          notify({Kind::progress, game.name, "Converting characters", percent});
+        }, nullptr, what);
+    if (!result.ok) throw std::runtime_error(result.error);
+    for (const auto& msg : result.skipped) notify({Kind::log, game.name, msg});
+    if (!result.skipped.empty()) throw std::runtime_error("Incomplete character conversion. See boot.log.");
+    return result.characters;
+  }
+  throw std::runtime_error("Unrecognized character disc");
 }
 
 Merge merge(const Path& home, const Path& assets, const Notify& notify) {

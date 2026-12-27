@@ -1,0 +1,105 @@
+diff --git a/src/apu/audio_health.h b/src/apu/audio_health.h
+--- a/src/apu/audio_health.h
++++ b/src/apu/audio_health.h
+@@ -19,6 +19,7 @@
+ #include <vector>
+ 
+ #include <rex/apu/audio_driver.h>
++#include "gh/audio_output.h"
+ 
+ namespace rex::apu {
+ 
+@@ -121,6 +122,7 @@
+   u32 logged_ = 0;
+   Clock::time_point window_{};
+ 
++  ::gh::audio::OutputMeter stereo_meter_;
+   CutDetector mix_;
+   CutDetector out_;
+   std::array<std::array<f32, kAudioFrameSamples>, 2> before_{};
+diff --git a/src/apu/audio_health.cpp b/src/apu/audio_health.cpp
+--- a/src/apu/audio_health.cpp
++++ b/src/apu/audio_health.cpp
+@@ -134,6 +134,13 @@
+       }
+     }
+   }
++  if (channels == 2 && samples.size() == ::gh::audio::StereoOutput::frames * 2) {
++    if (last_call_ != Clock::time_point{} && Ms(now - last_call_) >= kStoppedMs)
++      stereo_meter_.discontinuity();
++    stereo_meter_.observe(samples.first<::gh::audio::StereoOutput::frames * 2>());
++  } else {
++    stereo_meter_.discontinuity();
++  }
+   last_call_ = now;
+   const u32 block = channels * kAudioChannelSamples;
+   for (const f32 v : samples) {
+@@ -167,6 +174,7 @@
+ std::vector<std::string> AudioHealth::Take(Clock::time_point now) {
+   std::vector<Event> events;
+   Counts counts;
++  ::gh::audio::OutputMeter::Counts stereo;
+   bool summary = false;
+   {
+     std::lock_guard lock(mutex_);
+@@ -177,6 +185,7 @@
+     if (now - window_ >= kWindow) {
+       summary = counts_.loud >= kLeastLoud;
+       counts = std::exchange(counts_, Counts{});
++      stereo = stereo_meter_.take();
+       window_ = now;
+     }
+   }
+@@ -220,6 +229,13 @@
+     }
+   }
+   if (summary) {
++    if (stereo.blocks) {
++      lines.push_back(std::format(
++          "[PS5 stereo] {} blocks, peak {:.4f}, {} full-scale samples, {} invalid, "
++          "{} isolated boundary steps, largest step at boundary {:.4f}, inside {:.4f}",
++          stereo.blocks, stereo.peak, stereo.full_scale, stereo.invalid, stereo.sharp_edges,
++          stereo.max_edge, stereo.max_inside));
++    }
+     const auto of = [&](What what) { return counts.of[static_cast<size_t>(what)]; };
+     for (size_t i = 0; i < counts.of.size(); ++i) {
+       total_[i] += counts.of[i];
+diff --git a/src/apu/prospero/prospero_audio_driver.h b/src/apu/prospero/prospero_audio_driver.h
+--- a/src/apu/prospero/prospero_audio_driver.h
++++ b/src/apu/prospero/prospero_audio_driver.h
+@@ -16,6 +16,7 @@
+ #include <thread>
+ 
+ #include <rex/apu/audio_driver.h>
++#include "gh/audio_output.h"
+ #include <rex/driver_context.h>
+ #include <rex/driver_module.h>
+ #include <rex/driver_registration.h>
+@@ -44,6 +45,7 @@
+   std::atomic<bool> stop_{false};
+   std::thread worker_;
+   AudioFill fill_;
++  ::gh::audio::StereoOutput output_;
+ };
+ 
+ /** The module that registers the PS5 audio driver under the name "prospero". */
+diff --git a/src/apu/prospero/prospero_audio_driver.cpp b/src/apu/prospero/prospero_audio_driver.cpp
+--- a/src/apu/prospero/prospero_audio_driver.cpp
++++ b/src/apu/prospero/prospero_audio_driver.cpp
+@@ -111,14 +111,11 @@
+ 
+ void ProsperoAudioDriver::WorkerLoop() {
+   std::array<f32, kAudioChannelSamples * kOutputChannels> samples{};
+-  std::array<int16_t, kAudioChannelSamples * kOutputChannels> grain{};
++  static_assert(kAudioChannelSamples == ::gh::audio::StereoOutput::frames && kOutputChannels == 2);
+   bool logged_output_error = false;
+   while (!stop_.load(std::memory_order_acquire)) {
+     fill_(std::span<f32>(samples), kOutputChannels);
+-    for (size_t i = 0; i < samples.size(); ++i) {
+-      const f32 clamped = std::clamp(samples[i], -1.0f, 1.0f);
+-      grain[i] = static_cast<int16_t>(clamped * 32767.0f);
+-    }
++    const auto& grain = output_.convert(samples);
+     if (sceAudioOutOutput(port_, grain.data()) < 0) {
+       if (!logged_output_error) {
+         REXAPU_WARN("PS5 audio: sceAudioOutOutput failed, pacing by sleep");

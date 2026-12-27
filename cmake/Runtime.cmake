@@ -10,6 +10,9 @@ set(PLATFORM "${DEPS}/platform-sdk/platform")
 include_directories(SYSTEM "${PLATFORM}/include")
 link_directories("${PLATFORM}/build/ps5")
 add_subdirectory("${RUNTIME}" rex EXCLUDE_FROM_ALL)
+foreach(target IN ITEMS rexapu-objects rexapu-prospero rexapp-objects)
+  target_include_directories(${target} PRIVATE "${CMAKE_SOURCE_DIR}/include")
+endforeach()
 set(fsr_dir "${CMAKE_SOURCE_DIR}/build/fsr")
 add_custom_command(OUTPUT "${fsr_dir}/gh_fsr_spirv.h"
     COMMAND "${CMAKE_SOURCE_DIR}/scripts/build-fsr.sh" "${fsr_dir}"
@@ -49,7 +52,7 @@ set_property(TARGET recomp_launcher_audio PROPERTY SOURCES
 file(GLOB hooks CONFIGURE_DEPENDS "${PORT}/src/*.cpp")
 list(REMOVE_ITEM hooks "${PORT}/src/main.cpp" "${PORT}/src/native_x_renderer_ghwor.cpp")
 add_library(ghwor_host OBJECT ${hooks} src/xenos_features.cpp src/ps5_song.cpp)
-set_source_files_properties(src/xenos_features.cpp PROPERTIES INCLUDE_DIRECTORIES "${CMAKE_SOURCE_DIR}/include")
+set_source_files_properties(src/xenos_features.cpp "${PORT}/src/clonehero_audio.cpp" PROPERTIES INCLUDE_DIRECTORIES "${CMAKE_SOURCE_DIR}/include")
 target_include_directories(ghwor_host PRIVATE "${PORT}/src" "${PORT}/res" "${PORT}/launcher"
     "${DEPS}/NativeXRenderer/include" ${RECOMP_LAUNCHER_INCLUDE_DIRS})
 target_link_libraries(ghwor_host PRIVATE rexapp tomlplusplus xxHash::xxhash recomp_launcher_audio)

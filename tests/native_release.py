@@ -13,7 +13,7 @@ from zipfile import ZipFile
 ROOT = Path(__file__).resolve().parents[1]
 APP = ROOT / "build/native"
 TITLE = "PPSA98683"
-ARCHIVE = ROOT / "dist/GHWoR-PS5-v1.0.0-native.zip"
+ARCHIVE = ROOT / "dist/GHWoR-PS5-v1.1.0-native.zip"
 
 
 def entry_and_code(path):
@@ -29,7 +29,9 @@ def entry_and_code(path):
 
 def check_update(z, root, home):
     # Exercise an app-only transfer while player files already exist on the device.
-    for name in ("isos/backup.iso", "userdata/B13EBABEBABEBABE/41560883/00000001/save",
+    for name in ("isos/backup.iso", "userdata/legacy/gh2/library.txt", "userdata/legacy/gh3/library.txt",
+                 "userdata/Mods/enabled.txt", "userdata/Mods/imported-gh3/mod.toml",
+                 "userdata/profiles/12345678/clonehero/scores.txt", "userdata/B13EBABEBABEBABE/41560883/00000001/save",
                  "userdata/profiles/12345678/B13EBABEBABEBABE/41560883/00000001/save",
                  "userdata/profiles/12345678/graphics.txt", "userdata/profiles/12345678/.rc3-imported", "userdata/profiles/11111111/ghwor_options.toml",
                  "userdata/0000000000000000/41560883/00000002/pack/songs.txt",
@@ -67,6 +69,16 @@ def check_update(z, root, home):
 
 
 def validate():
+    # The app's platform library also contains local syscall symbols, so
+    # inspect dependencies of the actual PS5 audio object before linking.
+    refs = subprocess.check_output(["llvm-nm", "--undefined-only",
+                                    ROOT / "build/ps5/gh_ps5_banks.o"], text=True)
+    names = {line.split()[-1] for line in refs.splitlines() if line.strip()}
+    assert {"fopen", "fclose", "fseeko", "fread"} <= names
+    assert not names.intersection({"dup", "dup2", "dup3", "fdopen", "fileno"})
+    audio = ROOT / "build/ps5/CMakeFiles/recomp_launcher_audio.dir/build/port/launcher/audio_file.cpp.obj"
+    refs = subprocess.check_output(["llvm-nm", "--undefined-only", audio], text=True)
+    assert "setvbuf" not in refs, "Keep native buffering for multichannel Vorbis reads"
     assert entry_and_code(ROOT / "build/ps5/GHWoR.elf") == entry_and_code(APP / "eboot.elf")
     with tempfile.TemporaryDirectory() as temp, ZipFile(ARCHIVE) as z:
         assert z.testzip() is None
@@ -83,13 +95,22 @@ def validate():
         assert set(home.rglob("*")) == {home / "isos", marker}
         assert marker.stat().st_size == (ROOT / "deploy" / marker.relative_to(temp)).stat().st_size == 0
         param = json.loads((title / "sce_sys/param.json").read_text())
-        assert param["titleId"] == TITLE and param["contentVersion"] == "02.002.011"
+        assert param["titleId"] == TITLE and param["contentVersion"] == "02.002.018"
         assert param["downloadDataSize"] == 0
         assert not any((title / name).exists() for name in ("isos", "assets", "userdata", ".install", "logs"))
         binary = (title / "eboot.bin").read_bytes()
-        assert b"[GHWoR] v1.0.0 CPU initialization complete" in binary
-        assert b"[GHWoR] v1.0.0 native main reached" in binary
-        assert b"Skipped - no song import for this disc" in binary
+        assert b"[GHWoR] v1.1.0 CPU initialization complete" in binary
+        assert b"[GHWoR] v1.1.0 native main reached" in binary
+        assert b"[PS5 stereo]" in binary
+        assert b"[PS5 mixed audio]" in binary
+        assert b"[PS5 Vorbis]" in binary and b"stream waits" in binary
+        assert b"Skipped - unsupported disc" in binary
+        for label in (b"Preparing characters", b"Characters already installed", b"Songs already installed",
+                      b"legacy_gh2_songlist", b"legacy_gh3_songlist", b"legacy_gha_songlist",
+                      b"Disc catalog incomplete.", b"No compatible Aerosmith disc tracklist",
+                      b"Guitar Hero Smash Hits", b"gh4_2_songlist", b"Mario Greendale",
+                      b"gen/main.hdr", b"gen/main_0.ark", b"fsb_stem", b"enabled.txt"):
+            assert label in binary, label
         assert b"This disc has no supported tracklist import." not in binary
         assert b"DualSense frets from green to orange" in binary
         assert b"Direct memory thread stacks at launch" in binary
@@ -102,6 +123,8 @@ def validate():
             assert len(shader) > 1024 and shader in binary
         assert (title / "licenses/amd-fsr1/LICENSE.txt").read_bytes() == (
             ROOT / "dependencies/NativeXRenderer/thirdparty/fsr1/LICENSE.txt").read_bytes()
+        for item in ("vgmstream/COPYING", "import-ffmpeg/COPYING.LGPLv2.1", "onyx-arktool/onyx-arktool.cabal"):
+            assert (title / "licenses" / item).read_bytes() == (ROOT / "dependencies" / item).read_bytes()
         assert b"[PS5 chart] expired note" in binary and b"[PS5 chart] waiting for note" in binary
         assert b"204:6400=20000,12:20000=60000,608:768=1536" in binary
         assert b"PS5 Vulkan pipeline workers started" in binary
@@ -137,7 +160,11 @@ def validate():
                          "DualSense controls", "L2", "L1", "R1", "R2", "Open bass note", "Star Power",
                          "Supported guitars", "RIFFMASTER", "20th Anniversary", "3651:8610", "3958:5600",
                          "Quickplay+", "World Tour", "Metallica", "Smash Hits", "Van Halen", "Guitar Hero 5",
-                         "Band Hero", "Guitar Hero II", "Aerosmith", "Gustavo Garcia"):
+                         "Band Hero", "Guitar Hero II | 74", "Legends of Rock | 73", "Aerosmith | 42 | 154",
+                         "Smash Hits | 48 | 1", "Mario Greendale",
+                         "checks songs and characters separately", "Choose a rocker", "Change Rocker", "available immediately",
+                         "Imported characters do not appear when you first create a profile", "player card", "20 starting rockers",
+                         "Gustavo Garcia", "v1.1.0"):
                 assert text in doc, text
         for line in (ROOT / "ADDITIONAL-TERMS.md").read_text().splitlines():
             if line.startswith("> Includes code"):

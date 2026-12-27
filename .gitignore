@@ -18,5 +18,13 @@ __pycache__/
 *.prx
 *.xen
 *.fsb
+*.ark
+*.hdr
+*.mid
+*.mogg
+*.ogg
+*.wav
+*.xma
+*.mp3
 *.sng
 *.iso.partial

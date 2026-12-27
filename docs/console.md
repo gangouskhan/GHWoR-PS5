@@ -1,6 +1,6 @@
 # Guitar Hero Warriors of Rock • Ultimate Edition 2.2.0 for PS5
 
-## PS5 homebrew v1.0.0
+## PS5 homebrew v1.1.0
 
 **Launch from the PS5 home screen.** This folder contains a native application, a built-in guitar test and an ISO installer. It requires an existing homebrew environment that supports directory-style applications, such as ShadowMountPlus. The release contains no disc images, original game executable, installed assets or song packs.
 
@@ -13,13 +13,13 @@ Extract the native ZIP on your computer. Choose **one** location for the app. Al
 | Internal storage | `/data/homebrew/` | `/data/homebrew/PPSA98683/` |
 | M.2 SSD | `/mnt/ext1/homebrew/` | `/mnt/ext1/homebrew/PPSA98683/` |
 
-**Updating or reinstalling?** Close the game. Replace only the existing `PPSA98683` app folder at the location you used. Keep `/data/ghwor/` intact. The app reuses your installed game, tracklists, settings and saves. If an older app folder contains personal files, move them out first. Leave ISOs in `/data/ghwor/isos/`. If you have progress from RC3, launch first with the PS5 user who should keep it.
+**Updating or reinstalling?** Close the game. Replace only the existing `PPSA98683` app folder at the location you used. Keep `/data/ghwor/` intact. The app reuses your installed game, tracklists, settings and saves. If an older app folder contains personal files, move them out first. Leave ISOs in `/data/ghwor/isos/`. If you still use a shared save from before v1.0.0, launch first with the PS5 user who should keep it.
 
 1. Copy the `PPSA98683` folder to your chosen location above. If that ID belongs to an unrelated app, keep it intact.
 2. Check that `eboot.bin`, `sce_sys` and `sce_module` are directly inside `PPSA98683`.
 3. On first install, copy `data/ghwor` into `/data/` **for either app location**. The empty file `UPLOAD ISOS HERE` keeps the `isos` folder visible during file-only transfers. The app also creates missing folders at startup.
 4. Place your own uncompressed Xbox 360 **Warriors of Rock** ISO in `/data/ghwor/isos/`. Keep a backup. You can close your file manager after transferring the files. The game reads them directly.
-5. Refresh the homebrew app list and launch **Guitar Hero: Warriors of Rock - Ultimate Edition** from its tile. Disc Setup checks the discs, installs the base game, imports supported tracklists and starts the game offline. Keep the console on until setup finishes. Check the songs in Quickplay+ before archiving the ISOs.
+5. Refresh the homebrew app list and launch **Guitar Hero: Warriors of Rock - Ultimate Edition** from its tile. Disc Setup checks the discs, installs the base game, imports supported songs and characters and starts the game offline. Keep the console on until setup finishes. Check the songs and characters before archiving the ISOs.
 
 ```text
 /mnt/ext1/homebrew/PPSA98683/    M.2 example (internal uses /data/homebrew/PPSA98683/)
@@ -39,24 +39,48 @@ Extract the native ZIP on your computer. Choose **one** location for the app. Al
 
 To check the app before transferring a large ISO, launch with an empty `isos` directory. You should see Disc Setup followed by **Warriors of Rock required**. This screen stays open. After a file transfer finishes, press **Cross** to retry or **Triangle** to open Fret Test. Use **Close Game** from the PS5 menu to quit. Leave files untouched while scanning or installing.
 
-### Song imports
+### Song and character imports
 
-**One base game, six optional tracklists.** You need the Xbox 360 version of **Guitar Hero: Warriors of Rock**. Put any of these Xbox 360 ISOs in `/data/ghwor/isos/` alongside it, or add them later with the app closed. Launch the tile and let Disc Setup finish. The app installs the base game first, then imports supported songs into the shared library.
+**Updating from v1.0.0?** Replace only the app folder. Keep `/data/ghwor/` intact. Put any optional ISO you removed back in `/data/ghwor/isos/` if you want its characters. Disc Setup checks songs and characters separately. It can add the cast without reinstalling your tracklist or resetting scores. You can do this one disc at a time.
 
-| Optional Xbox 360 disc | Tracklist entries |
-| --- | ---: |
-| Guitar Hero World Tour | 86 |
-| Guitar Hero: Metallica | 49 |
-| Guitar Hero Smash Hits | 48 |
-| Guitar Hero: Van Halen | 47 |
-| Guitar Hero 5 | 85 |
-| Band Hero | 65 |
+On first install, put your **Warriors of Rock** Xbox 360 ISO in the same directory. You can add optional discs now or later. Finish transferring the files with the app closed, then launch the tile. The PS5 converts the files locally. It never deletes an ISO.
 
-Find the imports in **Quickplay+**. Look for a song from the disc in the song list. The game merges duplicate song IDs, so the number of new entries can be lower than the table total. Imports add songs only. They leave Quest, characters, venues and instruments unchanged. The PS5 importer uses the discs directly and omits separate desktop export-pack corrections.
+| Optional Xbox 360 disc | Songs | Character looks |
+| --- | ---: | ---: |
+| Guitar Hero II | 74 | Unsupported |
+| Guitar Hero III: Legends of Rock | 73 | 75 |
+| Guitar Hero: Aerosmith | 42 | 154 |
+| Guitar Hero World Tour | 86 | 9 |
+| Guitar Hero: Metallica | 49 | 16 |
+| Guitar Hero Smash Hits | 48 | 1 |
+| Guitar Hero: Van Halen | 47 | 8 |
+| Guitar Hero 5 | 85 | 21 |
+| Band Hero | 65 | 37 |
 
-**Guitar Hero II, Guitar Hero III: Legends of Rock and Guitar Hero: Aerosmith** supply no songs or characters in this port. Disc Setup quietly skips them. If you already uploaded them, you can remove those copies from the PS5 with the app closed.
+**Find the songs** in **Quickplay+**. Sort by **Source** and use the yellow **Jump** prompt (Triangle on DualSense) to switch games. Imported songs are available immediately. Keep earning stars and setting high scores as usual. Quest and existing rewards are unchanged. Duplicate song IDs can reduce the number of new entries.
 
-**Freeing space after installation** — First launch the base game and check each imported tracklist in Quickplay+. Close the game, then remove only the verified ISO copies from `/data/ghwor/isos/` if you want the space back. Keep your original backups for reinstallation. Leave `assets/` and `userdata/` intact. The installer never deletes an ISO.
+#### How to select imported characters
+
+**Imported characters do not appear when you first create a profile.** The initial **Choose a rocker** screen shows only the 20 starting rockers. If you already have a profile, go straight to step 2.
+
+1. Pick any starting rocker and finish creating your profile.
+2. Open **Quickplay+** and select your player card in the lobby.
+3. Select **Change Rocker**, then choose the game, rocker and outfit.
+4. Select **Accept** to confirm.
+
+The Rocker Creator also groups imported looks by game. Each outfit counts as one look.
+
+#### Import details and storage
+
+**Guitar Hero II, Guitar Hero III and Aerosmith** provide guitar and bass or rhythm charts across the four difficulties. They add no playable drum or vocal charts. The app generates stage cues and estimates the difficulty bars. GH II requires the matching retail Xbox 360 disc layout and uses one arrangement per song, choosing the co-op version when needed for the second part. The three GH III battles play as ordinary tracks. The six later tracklists still use the original disc importer without separate desktop export packs.
+
+**Aerosmith** includes both Joe Perry battle arrangements. The importer leaves out a developer test and the end credits copy of “Kings and Queens”. Its 154 looks belong to 20 character groups. **Smash Hits** adds Mario Greendale, the one standalone character model on that disc. The other rockers use Create-a-Rocker profiles.
+
+**Guitar Hero II audio** — The app decodes the instruments and backing track together in advance to reduce playback pops and keep notes in sync. Existing imports use the improvement automatically.
+
+**Import totals** — The nine optional discs provide 569 song entries and 321 character looks. Disc Setup counts only new imports on each run. If a transfer was interrupted, leave the original ISO in `/data/ghwor/isos/` and launch the app again to retry.
+
+**Storage** — With all ten ISOs already transferred, allow 28 GiB free on internal storage for a clean install. If the base game and all six v1.0.0 song packs are installed, allow 5 GiB for the three older libraries and eight character packs. Add 2 GiB if you still need the Smash Hits songs. After checking the songs and characters in-game, close the app and remove only the verified ISO copies from `/data/ghwor/isos/` if you want the space back. Keep your original backups. The installation, `assets/` and `userdata/` stay in place.
 
 ### DualSense controls
 
@@ -116,26 +140,31 @@ Launch from the tile with your own PS5 user. After Disc Setup, the game displays
 
 Each user gets a folder under `/data/ghwor/userdata/profiles/`. Its name is the eight-digit hexadecimal local PS5 user ID, so changing a display name keeps the same saves. If the app cannot identify the launch user, it reports an error before starting gameplay. The song library, game files and caches are shared.
 
-**Moving from RC3** — When **Existing save found** appears, hold **Square** for one second on the launch user's DualSense to copy the shared save into that user's new profile. Wait eight seconds to start fresh and leave the import available to another new profile. The prompt appears only when creating a profile and stops after the first successful import. The copy includes the default RC3 user's settings, save headers and achievements. Original files stay in place.
+**Moving a shared save from the original pre-v1.0.0 RC3** — When **Existing save found** appears, hold **Square** for one second on the launch user's DualSense to copy the shared save into that user's new profile. Wait eight seconds to start fresh and leave the import available to another new profile. The prompt appears only when creating a profile and stops after the first successful import. The copy includes the default RC3 user's settings, save headers and achievements. Original files stay in place.
 
 **Backups** — Close the game and copy the entire user ID folder, including hidden files. The full path is recorded in `/data/ghwor/logs/boot.log`. Restore it under the same user ID with the game closed. These are local homebrew saves. PS5 Settings, PS Plus cloud storage and the desktop launcher's automatic backup manager do not manage them.
 
 ### Storage and troubleshooting
 
 - Allow about 6 GiB of free space on internal storage beyond the original ISO for the base installation and more for additional tracklists. The app reads and writes `/data/ghwor/` directly, even when launched from M.2. You can close the file manager after copying the files.
-- Under `/data/ghwor/`, the base game goes in `assets/`, imported tracklists in `userdata/0000000000000000/`, shader caches in `userdata/cache/` and temporary installs in `.install/`. The top-level `ghwor.toml` holds common defaults. Each player's `ghwor_options.toml` and `ghwor.toml` live in their profile folder.
+- Under `/data/ghwor/`, the base game goes in `assets/`, the original six tracklists in `userdata/0000000000000000/`, shader caches in `userdata/cache/` and temporary installs in `.install/`. The top-level `ghwor.toml` holds common defaults. Each player's `ghwor_options.toml` and `ghwor.toml` live in their profile folder.
+- GH II, GH III and Aerosmith use `userdata/legacy/gh2/`, `userdata/legacy/gh3/` and `userdata/legacy/gha/`. Each user keeps scores for these songs in `userdata/profiles/<user ID>/clonehero/scores.txt`.
+- The app adds each character pack to `userdata/Mods/imported-<game>/` and enables it in `userdata/Mods/enabled.txt`. It preserves your existing entries. If you disabled a pack, scanning its disc again leaves it disabled.
+- For missing content, check `logs/boot.log` for the disc name and the separate song and character results. If setup reports an incomplete pack, close the game and move only the affected pack to a backup location before retrying with the original ISO.
 - If the tile never appears, check folder nesting and refresh the homebrew app list. Do not launch the individual `eboot.bin` file.
 - If the disc is rejected, the required Xbox 360 base executable is 10,006,528 bytes with CRC32 `62201F03` and media ID `664C4807`. Setup checks the version automatically.
-- Check `/data/ghwor/logs/boot.log` after launch. If it is missing, look for `[GHWoR]` in klog. The first three messages should show `v1.0.0 native app entry`, `v1.0.0 CPU initialization complete` and `v1.0.0 native main reached` in that order. The boot log records the data folder check, the ISO count and each disc checked. Look for `Filesystem detail` if a file operation fails. See the [display notes](video.md). A failed optional import leaves the base game available.
+- Check `/data/ghwor/logs/boot.log` after launch. If it is missing, look for `[GHWoR]` in klog. The first three messages should show `v1.1.0 native app entry`, `v1.1.0 CPU initialization complete` and `v1.1.0 native main reached` in that order. The boot log records the data folder check, the ISO count and each disc checked. Look for `Filesystem detail` if a file operation fails. See the [display notes](video.md). A failed optional import leaves the base game available.
 - If the game stops after profile loading, check the newest `/data/ghwor/logs/ghwor_*.log`. The line `PS5 guest memory: registered all views in the reserved range` confirms the address lookup and view registration succeeded. Look for `PS5 Vulkan pipeline workers started` to check graphics startup. A failed thread request now records its error number and requested stack size. Keep the installation and saves in place.
 
 - If a song plays while the screen stays on loading, check the newest game log for `[song sync]`, `[PS5 chart]` and `[CRASH]`. The `PS5 clock resolution` line in `boot.log` gives the console clock values. The usual tick ratio is 1/20. A recovered note means an old note left the buffer before the player update. The game resumes at the earliest note still available.
+
+- For audio problems, check the latest `ghwor_*.log` for `[PS5 stereo]`. After a Guitar Hero II song closes, `[PS5 Vorbis]` reports initial buffering separately from waits during playback and gives the song position of the longest wait. These counters contain no audio.
 
 - For graphics, check the latest `ghwor_*.log` for `[PS5 pacing]` and `[PS5 FSR1]`. After a song, `[frames]` counts late game frames. `[PS5 frames]` measures intervals between pictures queued to Vulkan and reports shader work. These figures cannot measure the TV's scanout or input latency.
 
 ### Credits
 
-Based on GHWoR: Ultimate Edition 2.2.0 by Gustavo Garcia (ElGuslml) and the GHWoR contributors. GXNova Launcher provides the song conversion and indexing. See the included AUTHORS.md, NOTICES.md, LICENSE, ADDITIONAL-TERMS.md and THIRD_PARTY_NOTICES.md for the original credits and licenses.
+Based on GHWoR: Ultimate Edition 2.2.0 by Gustavo Garcia (ElGuslml) and the GHWoR contributors. GXNova Launcher provides song and character conversion and indexing. Thanks to the Onyx and ArkTool, vgmstream and FFmpeg contributors for the archive and audio tools. See the included AUTHORS.md, NOTICES.md, LICENSE, ADDITIONAL-TERMS.md and THIRD_PARTY_NOTICES.md for the original credits and licenses.
 
 PS5 port and source code — https://github.com/gangouskhan/GHWoR-PS5
 

@@ -1,0 +1,166 @@
+--- a/src/clonehero_audio.h
++++ b/src/clonehero_audio.h
+@@ -9,12 +9,15 @@
+ 
+ #include <cstdint>
+ #include <filesystem>
++#include <functional>
+ #include <map>
+ #include <memory>
+ #include <string>
+ #include <vector>
+ 
+ #include "span_file.h"  // RecompLauncher's
++
++namespace launcher { class AudioFile; }
+ 
+ namespace rex::filesystem {
+ class IFileReader;
+@@ -38,12 +41,16 @@
+   uint64_t size = 0;  // the package's when the launcher read it
+   std::vector<FilePart> parts;
+   std::map<std::string, std::vector<MixChannel>> mixes;
++  std::function<std::unique_ptr<launcher::AudioFile>()> playback;
++  void PrepareGh2(uint64_t frames);
+ };
+ 
+ // A song's audio files by Clone Hero's stem names (song, guitar, bass, rhythm, keys, vocals, vocals_1, vocals_2,
+ // drums, drums_1..4, crowd, preview).
+ struct SongAudio {
+   std::map<std::string, FileSpan> stems;
++  std::map<std::string, std::pair<int, float>> disc_stems;  // bank sound and gain by part
++  uint64_t preview_frames = 0;
+   PackageAudio package;  // a Rock Band song's, instead of them (no path: none)
+   bool empty() const { return stems.empty() && package.path.empty(); }
+   uint32_t preview_start_ms = 0;
+--- a/src/clonehero_audio.cpp
++++ b/src/clonehero_audio.cpp
+@@ -11,6 +11,7 @@
+ // Every byte encrypted as GH5's banks are: enc = bitreverse(byte ^ key[offset % key length]).
+ 
+ #include "clonehero_audio.h"
++#include "gh/legacy_audio.h"
+ 
+ #include "audio_file.h"  // RecompLauncher's
+ #include "loudness.h"    // RecompLauncher's
+@@ -22,6 +23,7 @@
+ 
+ #include <algorithm>
+ #include <array>
++#include <chrono>
+ #include <cmath>
+ #include <cstdio>
+ #include <cstdlib>
+@@ -67,6 +69,7 @@
+ }
+ uint64_t Frames(const SongAudio& a, Bank bank) {
+   if (bank != Bank::kPreview) return a.frames;
++  if (a.preview_frames) return std::min<uint64_t>(a.preview_frames, uint64_t(kPreviewSeconds) * a.rate);
+   return std::min<uint64_t>(uint64_t(kPreviewSeconds) * a.rate, a.frames - PreviewStart(a));
+ }
+ 
+@@ -116,6 +119,10 @@
+ class Source {
+  public:
+   explicit Source(const FileSpan& span) : file_(launcher::AudioFile::Open(span)) {}
++  Source(const PackageAudio& audio, bool preview)
++      : file_(audio.playback && !preview ? audio.playback()
++              : gh::legacy::buffer_mix(launcher::AudioFile::Open({audio.path, audio.parts, {}}))) {}
++  Source(const FileSpan& span, int slot, float db) : file_(gh::legacy::open_bank(span.path, slot, db)) {}
+   int channels() const { return file_ ? file_->channels() : 0; }
+   // Frames [first, first + count) in two channels, or in all of them; zeros past the file's end or without a file.
+   void ReadStereo(uint64_t first, uint32_t count, float* out) { Read(first, count, out, 2, true); }
+@@ -143,8 +150,8 @@
+ class MixSource {
+  public:
+   // `pairs`: each pair's channels.
+-  MixSource(const PackageAudio& audio, std::vector<std::vector<MixChannel>> pairs)
+-      : source_({audio.path, audio.parts, {}}), pairs_(std::move(pairs)) {
++  MixSource(const PackageAudio& audio, std::vector<std::vector<MixChannel>> pairs, bool preview)
++      : source_(audio, preview), pairs_(std::move(pairs)) {
+     for (std::vector<MixChannel>& pair : pairs_) {
+       std::erase_if(pair, [&](const MixChannel& m) { return m.channel < 0 || m.channel >= source_.channels(); });
+     }
+@@ -194,7 +201,9 @@
+           break;
+         }
+       }
+-      mix_ = std::make_unique<MixSource>(audio.package, std::move(pairs));
++      // No drum stem on GH II discs. A silent bank needs no Vorbis decoder.
++      if (std::any_of(pairs.begin(), pairs.end(), [](const auto& pair) { return !pair.empty(); }))
++        mix_ = std::make_unique<MixSource>(audio.package, std::move(pairs), bank == Bank::kPreview);
+       return;
+     }
+     for (const auto& names : Pairs(bank)) {
+@@ -202,7 +211,10 @@
+       for (const char* n : names) {
+         const auto it = audio.stems.find(n);
+         if (it != audio.stems.end()) {
+-          file = std::make_unique<Source>(it->second);
++          if (const auto part = audio.disc_stems.find(n); part != audio.disc_stems.end())
++            file = std::make_unique<Source>(it->second, part->second.first, part->second.second);
++          else
++            file = std::make_unique<Source>(it->second);
+           break;
+         }
+       }
+@@ -223,6 +235,9 @@
+       buffer[done] = header_[size_t(offset + done)];
+       ++done;
+     }
++    using Clock = std::chrono::steady_clock;
++    const size_t payload = n - done;
++    const auto start = mix_ && payload ? Clock::now() : Clock::time_point{};
+     // The frames: whole frames decoded, the bytes asked for copied from them.
+     const uint32_t frame_bytes = channels_ * 2;
+     while (done < n) {
+@@ -238,6 +253,17 @@
+       std::memcpy(&buffer[done], &frames_bytes_[skip], bytes);
+       done += bytes;
+     }
++    if (mix_ && payload) {
++      const double ms = std::chrono::duration<double, std::milli>(Clock::now() - start).count();
++      // Report the first data and at most three stalls per bank, off the mixer thread.
++      if (!started_ || (ms > 20 && stalls_ < 3)) {
++        const char* part = channels_ == 6 ? "instruments" : channels_ == 4 ? "backing" : "preview";
++        REXLOG_INFO("[PS5 mixed audio] {} {} at byte {}, {} bytes in {:.2f} ms",
++                    part, started_ ? "slow read" : "first read", offset, payload, ms);
++        if (started_) ++stalls_;
++        started_ = true;
++      }
++    }
+     for (size_t i = 0; i < done; ++i) {
+       buffer[i] = Reverse(uint8_t(buffer[i] ^ uint8_t(key_[size_t((offset + i) % key_.size())])));
+     }
+@@ -288,12 +314,31 @@
+   std::vector<float> limit_;  // the limiter's gain per step, empty: none
+   std::vector<std::unique_ptr<Source>> pairs_;
+   std::unique_ptr<MixSource> mix_;  // a package's audio, instead of pairs_
++  bool started_ = false;
++  unsigned stalls_ = 0;
+   std::vector<uint8_t> frames_bytes_;
+   std::vector<float> samples_, pair_;
+   std::mutex mutex_;
+ };
+ 
+ }  // namespace
++
++// The provider copies this factory into its bank descriptors. The first
++// gameplay bank starts the worker and the last to close releases it.
++void PackageAudio::PrepareGh2(uint64_t frames) {
++  playback = gh::legacy::share_mix(
++      [span = FileSpan{path, parts, {}}] { return launcher::AudioFile::Open(span); }, frames,
++      [id = path.stem().string()](const gh::legacy::MixStats& s) {
++        if (s.fallback) {
++          REXLOG_WARN("[PS5 Vorbis] {}: read-ahead unavailable, using synchronous reads", id);
++          return;
++        }
++        REXLOG_INFO("[PS5 Vorbis] {}: {} frames decoded, {} served, {} refills (max {:.2f} ms), {} seeks, "
++                    "prime {:.2f} ms, {} stream waits (max {:.2f} ms at {:.3f} s), {} short reads, {} failures",
++                    id, s.decoded, s.served, s.refills, s.max_decode_ms, s.seeks, s.max_prime_ms, s.waits,
++                    s.max_wait_ms, s.rate ? double(s.worst_wait_frame) / s.rate : 0., s.short_reads, s.failures);
++      });
++}
+ 
+ std::string BankKey(const std::string& name) {
+   std::string n;

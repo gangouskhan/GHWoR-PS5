@@ -205,7 +205,8 @@
 -  std::FILE* file = _wfopen(span.path.c_str(), L"rb");
 +  std::FILE* file = std::fopen(span.path.c_str(), "rb");
    if (!file) return nullptr;
-   setvbuf(file, nullptr, _IONBF, 0);
+-  setvbuf(file, nullptr, _IONBF, 0);
++  // Keep native stdio buffering for the 32 KiB Vorbis page reads.
    return std::unique_ptr<SpanFile>(new SpanFile(file, span));
  }
  

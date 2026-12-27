@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DEPS = ROOT / "dependencies"
 DIST = ROOT / "dist"
 THIRD = DEPS / "runtime/thirdparty"
-NAME = "GHWoR-PS5-v1.0.0-native.zip"
+NAME = "GHWoR-PS5-v1.1.0-native.zip"
 TITLE = "PPSA98683"
 APP_DIR = Path("data/homebrew") / TITLE
 ISO_DIR = Path("data/ghwor/isos")
@@ -64,8 +64,8 @@ def collect(folder):
             if not raw.startswith(BINARIES[str(relative)]) or bytes(ROOT) in raw:
                 raise ValueError(f"Incorrect native release input {source.name}")
             if relative == "eboot.bin":
-                if b"[GHWoR] v1.0.0 CPU initialization complete" not in raw:
-                    raise ValueError("Missing v1.0.0 CPU startup checkpoint in eboot.bin")
+                if b"[GHWoR] v1.1.0 CPU initialization complete" not in raw:
+                    raise ValueError("Missing v1.1.0 CPU startup checkpoint in eboot.bin")
                 if b"PS5 guest memory: registered all views in the reserved range" not in raw:
                     raise ValueError("Missing guest memory reservation fix in eboot.bin")
                 if b"PS5 Vulkan pipeline workers started" not in raw:
@@ -89,7 +89,7 @@ def collect(folder):
     meta = json.loads(param.read_text())
     if (meta["titleId"] != TITLE or meta["conceptId"] != TITLE[4:] or
             not re.fullmatch(r"UP9000-" + TITLE + r"_00-[A-Z0-9]{16}", meta["contentId"]) or
-            meta["contentVersion"] != "02.002.011" or
+            meta["contentVersion"] != "02.002.018" or
             not meta["localizedParameters"]["en-US"]["titleName"] or
             meta["applicationCategoryType"] != 0 or meta["downloadDataSize"] != 0):
         raise ValueError("Inconsistent title identity or storage metadata")
@@ -101,6 +101,9 @@ def collect(folder):
                                           "--file", folder / rel], text=True)
         if "integrity: valid" not in report:
             raise ValueError(f"Integrity failure for {rel}")
+    put(DEPS / "vgmstream/COPYING", "licenses/vgmstream/COPYING")
+    put(DEPS / "import-ffmpeg/COPYING.LGPLv2.1", "licenses/import-ffmpeg/COPYING.LGPLv2.1")
+    put(DEPS / "onyx-arktool/onyx-arktool.cabal", "licenses/onyx-arktool/onyx-arktool.cabal")
     put(DEPS / "native-app/LICENSE", "licenses/native-app/LICENSE")
     put(DEPS / "native-app/runtime/README.md", "licenses/native-app/runtime.md")
     put(ROOT / "third_party/compiler-rt/LICENSE.TXT", "licenses/compiler-rt/LICENSE.TXT")
@@ -164,7 +167,7 @@ def package():
                 raise ValueError("Missing or nonempty ISO folder marker")
             for name in z.namelist():
                 p = Path(name)
-                if p.suffix.lower() in {".elf", ".iso", ".xex", ".xen", ".7z", ".sng", ".fsb", ".wav", ".ogg", ".mp3"}:
+                if p.suffix.lower() in {".elf", ".iso", ".xex", ".xen", ".7z", ".sng", ".fsb", ".wav", ".ogg", ".mp3", ".mogg", ".mid", ".ark", ".hdr", ".xma"}:
                     raise ValueError(f"Game data found in archive {name}")
                 if name not in (f"{ISO_DIR}/", marker) and (
                         not p.is_relative_to(APP_DIR) or {"isos", "assets", "userdata", ".install", "logs"} & set(p.parts)):

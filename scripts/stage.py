@@ -7,6 +7,8 @@ import subprocess
 import tempfile
 import filecmp
 from stage_tracks import stage_tracks
+from stage_characters import stage_characters
+from stage_midi import stage_midi
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "build" / "port"
@@ -34,6 +36,8 @@ def stage_files(src: Path, out: Path) -> None:
     for patch in sorted((ROOT / "patches").glob("game-*.patch")):
         subprocess.run(["patch", "--batch", "--fuzz=0", "-p1", "-i", patch], cwd=out, check=True)
     stage_tracks(launcher, out)
+    stage_characters(launcher, out)
+    stage_midi(launcher, out)
 
 
 def stage(src: Path) -> None:

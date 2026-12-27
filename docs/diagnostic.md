@@ -10,6 +10,8 @@ Plug the Xplorer into a PS5 USB port before launch. Close any standalone USB dia
 
 Whammy should read −32768 at rest. Small negative tilt readings are normal with the neck level. Raise it to move the tilt meter. **Back** lights Star Power and **Start** lights Start. Hold **Start** or DualSense **Options** for two seconds to leave. Press **Cross** on the DualSense to resume Disc Setup.
 
+The Xplorer can receive through the direct endpoint, **USB FS** or **USBD**. If the display says **USB INPUT DENIED**, the app identified the guitar but could not read it. Hold DualSense **Options** for two seconds and keep `/data/ghwor/logs/boot.log` from that launch. The next launch replaces it. Look for `[Fret Test]` lines with the USB bus and address, the result of each attempt and the report counts. No raw button or account data is recorded in those lines.
+
 ## Try a PlayStation guitar
 
 1. Plug in a [supported guitar or receiver](guitars.md), select its PlayStation
@@ -40,7 +42,7 @@ from the PS5 menu. A receiver that keeps sending valid idle reports counts as co
 
 The host preview renders the same 1920 × 1080 panel with synthetic input.
 Run it without arguments for the state and drawing checks, or use
-`live`, `xplorer`, `waiting` or `error` to write a PPM image.
+`live`, `xplorer`, `denied`, `waiting` or `error` to write a PPM image.
 
 ```sh
 clang++ -std=c++23 -O2 -Iinclude -DGH_DIAGNOSTIC_PREVIEW \

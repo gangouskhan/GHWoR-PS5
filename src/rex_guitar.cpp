@@ -171,6 +171,7 @@ class GuitarDriver final : public IInputDriver {
   struct Receivers {
     std::array<UsbGuitar, kPlayers> usb;
     std::array<std::string, kPlayers> status;
+    std::array<std::string, kPlayers> details;
   };
 
   // All slot state is protected by mutex_. The thread that owns Receivers
@@ -213,11 +214,13 @@ class GuitarDriver final : public IInputDriver {
         std::lock_guard lock(mutex_);
         disconnect(slots_[i]);
       }
-      if (readers.status[i] != usb.status()) {
+      if (readers.status[i] != usb.status() || readers.details[i] != usb.details()) {
         readers.status[i] = usb.status();
+        readers.details[i] = usb.details();
         if (!i || was_open || claimed[i]) {
 #if REX_PLATFORM_PROSPERO
-          REXHID_INFO("[guitar {}] {}", i + 1, readers.status[i]);
+          REXHID_INFO("[guitar {}] {}{}{}", i + 1, readers.status[i], readers.details[i].empty() ? "" : " | ",
+                      readers.details[i]);
 #else
           std::fprintf(stderr, "[guitar %zu] %s\n", i + 1, usb.status());
 #endif

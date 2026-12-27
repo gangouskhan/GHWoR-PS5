@@ -13,7 +13,7 @@ from zipfile import ZipFile
 ROOT = Path(__file__).resolve().parents[1]
 APP = ROOT / "build/native"
 TITLE = "PPSA98683"
-ARCHIVE = ROOT / "dist/GHWoR-PS5-v1.1.0-native_Xplorer.zip"
+ARCHIVE = ROOT / "dist/GHWoR-PS5-v1.1.0-native_xplorer_test2.zip"
 
 
 def entry_and_code(path):
@@ -95,14 +95,16 @@ def validate():
         assert set(home.rglob("*")) == {home / "isos", marker}
         assert marker.stat().st_size == (ROOT / "deploy" / marker.relative_to(temp)).stat().st_size == 0
         param = json.loads((title / "sce_sys/param.json").read_text())
-        assert param["titleId"] == TITLE and param["contentVersion"] == "02.002.019"
+        assert param["titleId"] == TITLE and param["contentVersion"] == "02.002.020"
         assert param["downloadDataSize"] == 0
         assert not any((title / name).exists() for name in ("isos", "assets", "userdata", ".install", "logs"))
         binary = (title / "eboot.bin").read_bytes()
-        assert b"[GHWoR] v1.1.0_Xplorer CPU initialization complete" in binary
-        assert b"[GHWoR] v1.1.0_Xplorer native main reached" in binary
-        assert "Xplorer Test" in param["localizedParameters"]["en-US"]["titleName"]
+        assert b"[GHWoR] v1.1.0_xplorer_test2 CPU initialization complete" in binary
+        assert b"[GHWoR] v1.1.0_xplorer_test2 native main reached" in binary
+        assert "Xplorer Test 2" in param["localizedParameters"]["en-US"]["titleName"]
         assert b"Xplorer Xbox 360" in binary
+        assert b"USB INPUT DENIED" in binary and b"[Fret Test] reports=" in binary
+        assert b"sceUsbdInterruptTransfer" in binary and b"usb_fs=" in binary
         assert b"[PS5 stereo]" in binary
         assert b"[PS5 mixed audio]" in binary
         assert b"[PS5 Vorbis]" in binary and b"stream waits" in binary

@@ -28,14 +28,14 @@ constexpr char controls[] =
 
 // Log before static initialization. A failed constructor cannot open boot.log.
 void preinit() {
-  sceKernelDebugOutText(0, "[GHWoR] v1.1.0_Xplorer native app entry, starting constructors\n");
+  sceKernelDebugOutText(0, "[GHWoR] v1.1.0_xplorer_test2 native app entry, starting constructors\n");
   ps5_fp_ieee();
 }
 __attribute__((section(".preinit_array"), used)) void (*const early)() = preinit;
 
 // compiler-rt detects CPU features at priority 90.
 __attribute__((constructor(101))) void cpu_ready() {
-  sceKernelDebugOutText(0, "[GHWoR] v1.1.0_Xplorer CPU initialization complete\n");
+  sceKernelDebugOutText(0, "[GHWoR] v1.1.0_xplorer_test2 CPU initialization complete\n");
 }
 
 class BootLog {
@@ -167,7 +167,7 @@ void disc_setup(BootLog& log, gh::InstallScreen& screen) {
   for (;;) {
     if (test) {
       log.write("Opening Fret Test");
-      const int rc = gh::run_fret_test(screen.output());
+      const int rc = gh::run_fret_test(screen.output(), [&log](const char* line) { log.write(line); });
       if (!screen.open()) wait_for_close();
       screen.show(rc ? "Fret Test stopped" : "Fret Test finished",
                   "Press Cross to scan your ISOs.", -1, controls);
@@ -181,10 +181,10 @@ void disc_setup(BootLog& log, gh::InstallScreen& screen) {
 }  // namespace
 
 int main(int argc, char** argv) {
-  sceKernelDebugOutText(0, "[GHWoR] v1.1.0_Xplorer native main reached\n");
+  sceKernelDebugOutText(0, "[GHWoR] v1.1.0_xplorer_test2 native main reached\n");
   try {
     BootLog log;
-    log.write("GHWoR PS5 v1.1.0_Xplorer (Ultimate Edition 2.2.0). Opening the display.");
+    log.write("GHWoR PS5 v1.1.0_xplorer_test2 (Ultimate Edition 2.2.0). Opening the display.");
     gh::InstallScreen screen;
     if (!screen.open()) {
       log.write("Setup display unavailable, refusing to start an invisible installation");

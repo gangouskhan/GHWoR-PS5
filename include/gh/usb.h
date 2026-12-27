@@ -6,6 +6,8 @@
 
 namespace gh {
 
+class XplorerInput;
+
 struct UsbReport {
   uint16_t vid = 0;
   uint16_t pid = 0;
@@ -28,18 +30,26 @@ class UsbGuitar {
   bool poll(UsbReport& report, std::span<const uint16_t> claimed = {}) noexcept;
   bool connected() const noexcept { return connected_; }
   const char* status() const noexcept { return status_; }
+  const char* details() const noexcept { return details_; }
+  bool access_denied() const noexcept { return access_denied_; }
 
  private:
   void scan(std::span<const uint16_t> claimed) noexcept;
-  int open_input(int control, unsigned bus, unsigned address) noexcept;
+  int open_input(int control, const char* control_path, unsigned bus, unsigned address) noexcept;
+  void close_input() noexcept;
+  XplorerInput* alternate_ = nullptr;
   int fd_ = -1;
   uint16_t location_ = 0;
   uint16_t vid_ = 0;
   uint16_t pid_ = 0;
   size_t read_size_ = 0;
   bool connected_ = false;
+  bool access_denied_ = false;
+  bool yield_reader_ = false;
+  uint16_t prefer_service_ = 0;
   uint64_t deadline_ms_ = 0;
   char status_[80] = "Waiting for USB guitar";
+  char details_[192]{};
 };
 
 namespace usb_detail {

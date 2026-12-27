@@ -95,13 +95,16 @@ int main(int argc, char** argv) {
     }
     CHECK(d.name && d.up == 7 && d.down == 6 && d.state.frets == 7);
     CHECK(!d.tick(1040, true, false, "USB 1430:4748 receiving"));
+  } else if (strcmp(mode, "denied") == 0) {
+    d.access_denied = true;
+    CHECK(!d.tick(2000, false, false, "Xplorer input unavailable (13) - see boot.log"));
   } else if (strcmp(mode, "waiting") == 0) {
     d.tick(16400, false, false, "No supported USB guitar");
   } else if (strcmp(mode, "error") == 0) {
     d.tick(200, false, true, "");
     d.tick(1677, false, true, "USB 0e6f:0249 unexpected report f2 (51 bytes)");
   } else {
-    fprintf(stderr, "usage: %s [output.ppm [live|xplorer|waiting|error]]\n", argv[0]);
+    fprintf(stderr, "usage: %s [output.ppm [live|xplorer|denied|waiting|error]]\n", argv[0]);
     return 2;
   }
   d.draw(frame.data(), panel.data());

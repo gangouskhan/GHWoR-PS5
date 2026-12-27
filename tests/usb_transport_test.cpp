@@ -12,6 +12,7 @@
 #include <cstring>
 #include <ctime>
 #include "fixture/xplorer.h"
+#include "fixture/xplorer_reader.h"
 
 static unsigned long now_ms_test = 500;
 static int clock_gettime_test(int clock_id, timespec* t) {
@@ -59,16 +60,30 @@ dirent* readdir_test(DIR*) {
   return &entry;
 }
 int open_test(const char* path, int flags) {
+  if (flags == (O_RDWR | O_NONBLOCK)) {
+    assert(xbox() && route != Route::Direct);
+    assert(!strcmp(path, numbered ? "/dev/usb/1.2.0" : "/dev/ugen1.2"));
+    if (route == Route::Denied || route == Route::NoModule || route == Route::ReadOnly) {
+      errno = EACCES;
+      return -1;
+    }
+    ++opened;
+    return 25;
+  }
   assert(flags == (O_RDONLY | O_NONBLOCK));
   if (!strcmp(path, "/dev/ugen1.2") || !strcmp(path, "/dev/usb/1.2.0")) {
     assert(numbered == (device == Device::NumberedOnly));
+    if (opened && (route == Route::ReadOnly || route == Route::Denied || route == Route::NoModule)) {
+      ++opened;
+      return 25;
+    }
     ++opened;
     id_reads = 0;
     return 23;
   }
   assert(!strcmp(path, "/dev/usb/1.2.1"));
   assert(device != Device::Other);
-  if (device == Device::Busy) {
+  if (device == Device::Busy || (xbox() && route != Route::Direct)) {
     errno = EACCES;
     return -1;
   }
@@ -76,14 +91,16 @@ int open_test(const char* path, int flags) {
   return 24;
 }
 int close_test(int fd) {
-  assert(fd == 23 || fd == 24);
+  assert(fd == 23 || fd == 24 || fd == 25);
+  if (fd == 25) assert(!endpoint);
   --opened;
   assert(opened >= 0);
   return 0;
 }
 int ioctl_test(int fd, int req, void* ptr) {
+  if (fd == 25 && req != USB_GET_DEVICE_DESC) return usb_fs_test(req, ptr);
   if (req == USB_GET_DEVICE_DESC) {
-    assert(fd == 23);
+    assert(fd == 23 || fd == 25);
     ++id_reads;
     auto& dd = *static_cast<usb_device_descriptor*>(ptr);
     dd.bLength = 18;
@@ -98,7 +115,8 @@ int ioctl_test(int fd, int req, void* ptr) {
       dd.idProduct[0] = 0x48;
       dd.idProduct[1] = 0x47;
     }
-    if (device == Device::Other || (device == Device::Mismatch && id_reads > 1))
+    if (device == Device::Other || (device == Device::Mismatch && id_reads > 1) ||
+        (fd == 25 && route == Route::Changed))
       dd.idVendor[0] = 0;
     return 0;
   }
@@ -132,6 +150,9 @@ int ioctl_test(int fd, int req, void* ptr) {
 }
 ssize_t read_test(int fd, void* p, size_t length) {
   assert(fd == 24 && (xbox() ? length == 32 : (length == 64 && device == Device::Actual)));
+  return fake_input(p, length);
+}
+static ssize_t fake_input(void* p, size_t length) {
   ++in_reads;
   if (transfer == Transfer::Again) {
     errno = EAGAIN;
@@ -178,7 +199,18 @@ ssize_t read_test(int fd, void* p, size_t length) {
 #define ioctl ioctl_test
 #include "../src/usb_ps5.cpp"
 
-int main() {
+int main(int argc, char** argv) {
+  if (argc == 2 && !strcmp(argv[1], "--no-module")) {
+    device = Device::Xplorer;
+    route = Route::NoModule;
+    gh::UsbGuitar guitar;
+    gh::UsbReport r;
+    assert(!guitar.poll(r) && guitar.access_denied() && opened == 0);
+    assert(strstr(guitar.details(), "direct=13 usb_fs=read-only/open(1) usbd=load(0x80020063)"));
+    now_ms_test += 1000;
+    assert(!guitar.poll(r) && module_loads == 1 && opened == 0);
+    return 0;
+  }
   {
     gh::UsbGuitar u;
     gh::UsbReport r;
@@ -254,5 +286,56 @@ int main() {
     assert(guitar.poll(r) && guitar.connected() && opened == 1);
   }
   assert(opened == 0);
+  assert(!module_loads && !fs_submits && !device_opens);
+  device = Device::Xplorer;
+  for (auto backend : {Route::Fs, Route::ReadOnly, Route::Usbd, Route::ShortPacket, Route::StartError}) {
+    route = backend;
+    startup = 0;
+    gh::UsbGuitar guitar;
+    gh::UsbReport r;
+    transfer = Transfer::Valid;
+    const int before = in_reads;
+    for (int i = 0; i < 4; ++i) {
+      assert(!guitar.poll(r) && !guitar.connected() && guitar.location() == 0x0102);
+      now_ms_test += 4;
+    }
+    assert(guitar.poll(r) && guitar.connected() && !guitar.access_denied());
+    assert(in_reads == before + 5 && r.size == 20 && r.vid == 0x1430 && r.pid == 0x4748);
+    assert(strstr(guitar.details(), "direct=13"));
+    if (route == Route::Fs || route == Route::ReadOnly) {
+      assert(fs_submits >= 6 && !module_loads && strstr(guitar.status(), "via USB FS"));
+    } else {
+      assert(strstr(guitar.status(), "via USBD") && !endpoint);
+      int count = interrupts;
+      assert(!guitar.poll(r) && interrupts == count);
+    }
+    transfer = Transfer::Again;
+    assert(!guitar.poll(r) && guitar.connected());
+    transfer = Transfer::Failed;
+    assert(!guitar.poll(r) && !guitar.connected() && !guitar.location() && !opened);
+    assert(!module_ok && !usbd_claimed && !usbd_open && !endpoint);
+  }
+  assert(uninitializations == 5);
+  route = Route::Changed;
+  {
+    gh::UsbGuitar guitar;
+    gh::UsbReport r;
+    const int count = device_opens;
+    assert(!guitar.poll(r) && !opened && count == device_opens && strstr(guitar.details(), "changed"));
+  }
+  route = Route::Denied;
+  {
+    gh::UsbGuitar guitar;
+    gh::UsbReport r;
+    assert(!guitar.poll(r) && guitar.access_denied() && !guitar.connected() && !opened);
+    assert(!module_ok && strstr(guitar.details(), "direct=13 usb_fs=read-only/open(1) usbd=claim(-3)"));
+    route = Route::TransferError;
+    transfer = Transfer::Valid;
+    now_ms_test += 1000;
+    assert(!guitar.poll(r) && !guitar.connected() && !opened && !endpoint);
+    now_ms_test += 1000;
+    assert(guitar.poll(r) && guitar.connected() && strstr(guitar.status(), "via USBD"));
+  }
+  assert(!endpoint && !module_ok && !opened);
   puts("mocked PS5 driver passed");
 }

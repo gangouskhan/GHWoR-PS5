@@ -8,13 +8,13 @@
   "conceptId": "98683",
   "contentBadgeType": 1,
   "contentId": "UP9000-PPSA98683_00-GHWORPS5NATIVE02",
-  "contentVersion": "02.002.019",
+  "contentVersion": "02.002.020",
   "downloadDataSize": 0,
   "gameIntent": {"permittedIntents": [{"intentType": "launchActivity"}]},
   "kernel": {"flexibleMemorySize": 335544320},
   "localizedParameters": {
     "defaultLanguage": "en-US",
-    "en-US": {"titleName": "Guitar Hero: Warriors of Rock - Ultimate Edition (Xplorer Test)"}
+    "en-US": {"titleName": "Guitar Hero: Warriors of Rock - Ultimate Edition (Xplorer Test 2)"}
   },
   "masterVersion": "02.00",
   "pubtools": {"creationDate": "2026-12-26 00:00:00", "loudnessSnd0": "-28.00", "toolVersion": "2.00"},

@@ -12,6 +12,8 @@ Bluetooth pairing is outside this USB backend.
 | No unique XUSB input | The wired Xplorer does not expose the expected subtype 7 guitar interface and 32-byte endpoint. |
 | No unique HID input | The configuration lacks a single eligible guitar input endpoint. |
 | Input open error 13 | The application does not have permission to read the endpoint. |
+| USB input denied | The guitar was detected. Save `/data/ghwor/logs/boot.log` before the next launch to see which reads the system refused. |
+| Receiving via USB FS or USBD | The Xplorer is sending valid input through the indicated reader. |
 | Waiting for input | The endpoint opened. Check pairing and guitar power. |
 | Receiving | The decoder recognized a report. Check both strum directions, frets, whammy and tilt. |
 | Input timed out or disconnected | The reader closed the handle. Discovery resumes in about a second. |
@@ -21,7 +23,16 @@ Bluetooth pairing is outside this USB backend.
 The reader opens `/dev/ugenB.A` or its numbered equivalent `/dev/usb/B.A.0` read-only and requests the cached device
 descriptor. For a recognized guitar it reads the active configuration through
 [the SDK's USB ioctls](https://github.com/ps5-payload-dev/sdk/blob/master/include/freebsd/dev/usb/usb_ioctl.h).
-For the Xplorer, the app selects interface 0, alternate 0, class `ff/5d/01`, XUSB subtype 7 and interrupt IN `81`. The 32-byte endpoint delivers 20-byte input reports. Other interfaces are ignored. The app uses the same nonblocking endpoint reader that worked during the PS5 diagnostic.
+For the Xplorer, the app selects interface 0, alternate 0, class `ff/5d/01`, XUSB subtype 7 and interrupt IN `81`. The 32-byte endpoint delivers 20-byte input reports. Other interfaces are ignored. The app tries the nonblocking endpoint reader that worked during the PS5 diagnostic first.
+
+If the Xplorer input node is unavailable, both Fret Test and gameplay can use the following readers automatically.
+
+1. **USB FS** requests an interrupt transfer through a handle for the identified guitar. [FreeBSD libusb](https://github.com/freebsd/freebsd-src/blob/releng/11.4/lib/libusb/libusb20_ugen20.c#L360-L380), [xpad-ps5](https://github.com/Alexandre78500/xpad-ps5/blob/main/src/main.c) and [PS5SX2](https://github.com/Swordpdf/PS5SX2/blob/main/ps5/coreorbis/orbis-shims/ProsperoUsbPad.cpp) use a read/write device handle for this API. Only interrupt input is requested.
+2. **USBD** uses the optional system USB library if the firmware exposes the needed functions. Only the matching bus, address and Xplorer ID are eligible. The app requests interface 0 and uses a bounded interrupt read. A busy interface is left alone.
+
+A successful controller read is required before the app reports a connected guitar. The app never changes device permissions or detaches a driver. No external reader or network service is needed.
+
+The `[Fret Test]` lines in `/data/ghwor/logs/boot.log` include the bus and address, endpoint, `direct`, `usb_fs` and `usbd` results. A value of `active` means a reader opened. The following `receiving` line confirms valid reports. A number in parentheses identifies the result of a failed operation. The same details appear beside `[guitar` in the game log.
 
 For PlayStation guitars, it selects a non-boot HID interrupt IN endpoint from the
 [USB configuration and interface descriptors](https://www.usb.org/document-library/usb-20-specification),

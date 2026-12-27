@@ -311,7 +311,7 @@ void Diagnostic::draw_panel(uint32_t* panel) {
 void Diagnostic::draw(uint32_t* frame, const uint32_t* panel) const {
   memcpy(frame, panel, surface_bytes);
   Canvas c{frame};
-  const char* title = name ? name : "CONNECT USB GUITAR";
+  const char* title = name ? name : access_denied ? "USB INPUT DENIED" : "CONNECT USB GUITAR";
   const int font = length(title, 5) > 745 ? 4 : 5;
   const Color light = name ? mint : amber;
   c.lamp(right - length(title, font) - 34, 92, light, name || now % 1000 < 500);
@@ -514,7 +514,7 @@ bool gh::import_rc3_requested(int launch_user) {
   return false;
 }
 
-int gh::run_fret_test(gh::Video& video) {
+int gh::run_fret_test(gh::Video& video, const std::function<void(const char*)>& log) {
   int rc = video.open();
   if (rc) {
     fprintf(stderr, "Fret Test display open failed (0x%08x)\n", unsigned(rc));
@@ -526,6 +526,7 @@ int gh::run_fret_test(gh::Video& video) {
   gh::Diagnostic::draw_panel(panel);
   gh::UsbGuitar guitar;
   ExitPad pad;
+  char previous[320]{};
   const uint64_t started = sceKernelGetProcessTime();
   for (;;) {
     const uint64_t ms = (sceKernelGetProcessTime() - started) / 1000;
@@ -536,6 +537,16 @@ int gh::run_fret_test(gh::Video& video) {
       if (gh::decode_guitar(report.vid, report.pid, report.data, report.size, input))
         diagnostic.sample(ms, report.vid, report.pid, input);
     }
+    diagnostic.access_denied = guitar.access_denied();
+    if (log) {
+      char line[320];
+      snprintf(line, sizeof(line), "[Fret Test] %s%s%s", guitar.status(),
+               *guitar.details() ? " | " : "", guitar.details());
+      if (strcmp(line, previous)) {
+        log(line);
+        strcpy(previous, line);
+      }
+    }
     if (diagnostic.tick(ms, guitar.connected(), pad.pressed(ms, 8), guitar.status())) break;
     diagnostic.draw(video.pixels(), panel);
     rc = video.present();
@@ -543,6 +554,12 @@ int gh::run_fret_test(gh::Video& video) {
       fprintf(stderr, "Fret Test display flip failed (0x%08x)\n", unsigned(rc));
       break;
     }
+  }
+  if (log) {
+    char line[128];
+    snprintf(line, sizeof(line), "[Fret Test] reports=%u up=%u down=%u", diagnostic.reports,
+             diagnostic.up, diagnostic.down);
+    log(line);
   }
   free(panel);
   return rc ? 1 : 0;

@@ -4,7 +4,7 @@
 
 An unofficial native PS5 homebrew port of [Gustavo Garcia and the GHWoR team's Ultimate Edition 2.2.0](https://github.com/ElGuslml/GHWoR-Ultimate-Edition). Play offline with a DualSense or compatible guitar. Import optional Xbox 360 discs into Quickplay+ and keep progress separate for each local PS5 user.
 
-**[Download the v1.1.0 Xplorer test for PS5](https://github.com/gangouskhan/GHWoR-PS5/releases/download/v1.1.0/GHWoR-PS5-v1.1.0-native_Xplorer.zip)** · [Release notes](https://github.com/gangouskhan/GHWoR-PS5/releases/tag/v1.1.0) · [Installation guide](docs/console.md) · [Troubleshooting](docs/console.md#storage-and-troubleshooting)
+**[Download the v1.1.0 Xplorer Test 2 for PS5](https://github.com/gangouskhan/GHWoR-PS5/releases/download/v1.1.0/GHWoR-PS5-v1.1.0-native_xplorer_test2.zip)** · [Release notes](https://github.com/gangouskhan/GHWoR-PS5/releases/tag/v1.1.0)
 
 **New in v1.1.0** — Import 189 song entries from Guitar Hero II, Guitar Hero III and Aerosmith, plus 321 character looks from eight games. [How to select imported characters](#how-to-select-imported-characters)
 
@@ -13,14 +13,14 @@ An unofficial native PS5 homebrew port of [Gustavo Garcia and the GHWoR team's U
 
 ## Wired Xbox 360 Xplorer
 
-**Wired Xbox 360 Xplorer test** — Use `GHWoR-PS5-v1.1.0-native_Xplorer.zip` for the RedOctane Xplorer (`1430:4748`). This build uses the same app ID and saves as v1.1.0. Replace only the existing `PPSA98683` folder. Keep `/data/ghwor/` intact. To switch back, replace the app folder with the standard v1.1.0 copy.
+**Wired Xbox 360 Xplorer test** — Use `GHWoR-PS5-v1.1.0-native_xplorer_test2.zip` for the RedOctane Xplorer (`1430:4748`). This build uses the same app ID and saves as v1.1.0. Replace only the existing `PPSA98683` folder. Keep `/data/ghwor/` intact. To switch back, replace the app folder with the standard v1.1.0 copy.
 
-1. Close the separate diagnostic payload. Connect the wired Xplorer directly to the PS5 before launching the **Xplorer Test** tile.
+1. Connect the wired Xplorer directly to the PS5. Launch the **Xplorer Test 2** tile by itself. Close any standalone USB test first.
 2. Hold **Triangle** on the DualSense during Disc Setup. Look for **XPLORER XBOX 360** and **RECEIVING** in Fret Test. Try all five frets, a chord, both strum directions, whammy, tilt, Back and Start. Fret Test works without an ISO.
 3. Hold **Start** on the guitar or **Options** on the DualSense for two seconds to exit. Press **Cross** on the DualSense to continue Disc Setup.
 4. Join **Quickplay+** with the guitar and play a song. Use the strum bar with the frets, **Back** or neck tilt for Star Power and **Start** to pause. The strum bar and D-pad share up and down. Guide has no gameplay action.
 
-The standalone diagnostic received live input on PS5. In-game play still needs a hardware test. If the guitar stays disconnected, note the exact Fret Test status and check the latest `/data/ghwor/logs/ghwor_*.log` for `[guitar` lines after starting the game.
+The app tries the available USB readers automatically. **Receiving**, **Receiving via USB FS** and **Receiving via USBD** all indicate live guitar input. If you see **USB INPUT DENIED**, exit Fret Test with **Options** and save `/data/ghwor/logs/boot.log` before launching again. It records the methods tried even if you never start the game. Gameplay logs include the same details under `[guitar` in `/data/ghwor/logs/ghwor_*.log`.
 
 ## Install and play
 

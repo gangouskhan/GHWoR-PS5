@@ -23,4 +23,11 @@ void GHEndSongStats() {
               gh::render::selected().label, s.presents.load(), s.gaps.load(), s.gaps_with_compile.load(),
               s.longest.load() / 1000.0,
               s.skipped.load(), s.misses.load(), s.slow_compiles.load(), s.slowest_compile.load() / 1000.0);
+  if (const auto worst = s.worst_six.load()) {
+    REXLOG_INFO("[PS5 pacing] queue 1% low over 600 intervals, worst {:.1f} FPS, last {:.1f} FPS",
+                gh::render::FrameWindow::fps(worst), gh::render::FrameWindow::fps(s.last_six.load()));
+  }
+  REXLOG_INFO("[PS5 pipelines] {} deferred in {} batches, wait {:.2f} ms total, {:.2f} ms longest, "
+              "{} creation failures", s.parallel.load(), s.batches.load(), s.total_wait.load() / 1000.0,
+              s.longest_wait.load() / 1000.0, s.failed.load());
 }

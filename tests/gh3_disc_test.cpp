@@ -1,6 +1,7 @@
 // Synthetic little disc catalog. No audio or song files are needed.
 #include "gh/gh3_disc.h"
 #include "gh/legacy.h"
+#include "gh/song_jobs.h"
 #include "fixture/fsb.h"
 #include "gh_formats.h"
 #include "gh_qb_files.h"
@@ -159,6 +160,7 @@ void rejects(auto fn) {
 int main() {
   for (bool coop : {false, true}) {
     auto src = disc(coop);
+    assert(gh::install::song_workers(src) == 0);
     const auto list = gh3_list(src, false);
     assert(list.size() == 1);
     const auto& song = list.front();

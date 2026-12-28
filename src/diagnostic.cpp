@@ -305,14 +305,13 @@ void Diagnostic::draw_panel(uint32_t* panel) {
   c.text(1295, 978, 3, "HOLD", grey);
   c.box(1386, 965, 162, 46, 7, 0x686b70, 0x39404a);
   c.box(1388, 967, 158, 42, 6, 0x292e36, 0x17191e);
-  c.center(1467, 978, 3, "OPTIONS", cream);
   c.end(right, 978, 3, "2 SEC TO EXIT", grey);
 }
 
 void Diagnostic::draw(uint32_t* frame, const uint32_t* panel) const {
   memcpy(frame, panel, surface_bytes);
   Canvas c{frame};
-  const char* title = name ? name : "CONNECT USB GUITAR";
+  const char* title = name ? name : access_denied ? "USB INPUT DENIED" : "CONNECT USB GUITAR";
   const int font = length(title, 5) > 745 ? 4 : 5;
   const Color light = name ? mint : amber;
   c.lamp(right - length(title, font) - 34, 92, light, name || now % 1000 < 500);
@@ -328,10 +327,13 @@ void Diagnostic::draw(uint32_t* frame, const uint32_t* panel) const {
     }
   }
   rocker(c, *this);
-  needle(c, 401, (int(state.whammy) * 100 + 127) / 255);
-  needle(c, 1059, (int(to_xinput(state).thumb_ry) * 100 + 16383) / 32767);
+  const auto pad = to_xinput(state);
+  needle(c, 401, ((int(pad.thumb_rx) + 32768) * 100 + 32767) / 65535);
+  needle(c, 1059, pad.thumb_ry > 0 ? (int(pad.thumb_ry) * 100 + 16383) / 32767 : 0);
+  const char* pause = state.xusb_axes ? "START" : "OPTIONS";
+  c.center(1467, 978, 3, pause, cream);
   button(c, strip, 657, 400, "STAR POWER", state.back || state.p1);
-  button(c, strip, 744, 400, "OPTIONS", state.start);
+  button(c, strip, 744, 400, pause, state.start);
   button(c, strip, 831, 190, "LEFT", state.left);
   button(c, strip + 210, 831, 190, "RIGHT", state.right);
 
@@ -339,7 +341,7 @@ void Diagnostic::draw(uint32_t* frame, const uint32_t* panel) const {
   snprintf(s, sizeof(s), "%08u", reports);
   c.text(256, 975, 4, s, cream);
   if (name) {
-    snprintf(s, sizeof(s), "RAW  /  WHAMMY %03u   TILT %03u", unsigned(state.whammy), unsigned(state.tilt));
+    snprintf(s, sizeof(s), "RAW  /  WHAMMY %03d   TILT %03d", int(state.whammy), int(state.tilt));
     c.center(865, 978, 3, s, grey);
   } else {
     const unsigned seconds = now < idle_exit ? unsigned((idle_exit - now + 999) / 1000) : 0;
@@ -357,6 +359,9 @@ void Diagnostic::draw(uint32_t* frame, const uint32_t* panel) const {
 
 #ifndef GH_DIAGNOSTIC_PREVIEW
 #include "gh/usb.h"
+#ifdef GH_NATIVE_APP
+#include "ps5_instrument.h"
+#endif
 
 extern "C" {
 int sceUserServiceInitialize(const void*);
@@ -512,7 +517,7 @@ bool gh::import_rc3_requested(int launch_user) {
   return false;
 }
 
-int gh::run_fret_test(gh::Video& video) {
+int gh::run_fret_test(gh::Video& video, const std::function<void(const char*)>& log) {
   int rc = video.open();
   if (rc) {
     fprintf(stderr, "Fret Test display open failed (0x%08x)\n", unsigned(rc));
@@ -523,7 +528,14 @@ int gh::run_fret_test(gh::Video& video) {
   gh::Diagnostic diagnostic;
   gh::Diagnostic::draw_panel(panel);
   gh::UsbGuitar guitar;
+#ifdef GH_NATIVE_APP
+  gh::guitar::Pads pads;
+  int primary = -1, chosen = -1;
+  sceUserServiceGetInitialUser(&primary);
+#else
   ExitPad pad;
+#endif
+  char previous[320]{};
   const uint64_t started = sceKernelGetProcessTime();
   for (;;) {
     const uint64_t ms = (sceKernelGetProcessTime() - started) / 1000;
@@ -534,13 +546,52 @@ int gh::run_fret_test(gh::Video& video) {
       if (gh::decode_guitar(report.vid, report.pid, report.data, report.size, input))
         diagnostic.sample(ms, report.vid, report.pid, input);
     }
-    if (diagnostic.tick(ms, guitar.connected(), pad.pressed(ms, 8), guitar.status())) break;
+    const char* status = guitar.status();
+    bool connected = guitar.connected(), exit = false;
+#ifdef GH_NATIVE_APP
+    pads.update(ms, primary);
+    for (int i = 0; i < gh::guitar::kPadSources; ++i) {
+      const auto& reader = pads.pad[i];
+      if (reader.connected && !reader.intercepted && reader.sample.start) exit = true;
+      if (i == chosen && (!reader.connected || connected)) chosen = -1;
+      if (chosen < 0 && !connected && reader.connected && !reader.intercepted &&
+          (reader.instrument || gh::guitar::confirm_buttons(reader.sample))) chosen = i;
+    }
+    if (!connected && chosen >= 0) {
+      const auto& reader = pads.pad[chosen];
+      diagnostic.sample(ms, 0, 0, reader.sample);
+      diagnostic.name = "PlayStation guitar";
+      status = reader.instrument ? "Receiving via PS5 guitar" : "Receiving via PS5 buttons";
+      connected = true;
+    } else if (!connected && guitar.access_denied()) {
+      status = "Try green + orange and strum down for PS5 buttons";
+    }
+#else
+    exit = pad.pressed(ms, 8);
+#endif
+    diagnostic.access_denied = !connected && guitar.access_denied();
+    if (log) {
+      char line[320];
+      snprintf(line, sizeof(line), "[Fret Test] %s%s%s", status,
+               *guitar.details() ? " | " : "", guitar.details());
+      if (strcmp(line, previous)) {
+        log(line);
+        strcpy(previous, line);
+      }
+    }
+    if (diagnostic.tick(ms, connected, exit, status)) break;
     diagnostic.draw(video.pixels(), panel);
     rc = video.present();
     if (rc) {
       fprintf(stderr, "Fret Test display flip failed (0x%08x)\n", unsigned(rc));
       break;
     }
+  }
+  if (log) {
+    char line[128];
+    snprintf(line, sizeof(line), "[Fret Test] reports=%u up=%u down=%u", diagnostic.reports,
+             diagnostic.up, diagnostic.down);
+    log(line);
   }
   free(panel);
   return rc ? 1 : 0;

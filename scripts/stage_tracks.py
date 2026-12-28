@@ -1,11 +1,32 @@
 """Stage only the disc-based tracklist importer from the pinned GXNova revision."""
 from pathlib import Path
+from textwrap import indent
 
 
 def replace(text, old, new):
     if old not in text:
         raise ValueError(f"GXNova source mismatch at {old!r}")
     return text.replace(old, new)
+
+
+def stage_song_jobs(text):
+    # Keep GXNova's conversion routines intact. The chart owns the shared
+    # animation state. Each audio file has its own input, output and count.
+    text = '#include "gh/import_io.h"\n#include "gh/song_jobs.h"\n' + text
+    a = text.index('  std::ofstream f(p, std::ios::binary);', text.index('void WriteFile('))
+    b = text.index('  bytes += d.size();', a)
+    text = text[:a] + '  gh::install::write_import(p, d);\n' + text[b:]
+    loop = '  for (const GhmSong* s : songs) {'
+    text = replace(text, loop, '  gh::install::SongJobs jobs(gh::install::song_workers(files));\n' + loop)
+    chart = text.index('    if (src->renamed) {', text.index(loop))
+    parts = '    for (const char* part : {"1", "2", "3", "preview"}) {\n'
+    a = text.index(parts, chart)
+    b = text.index('    }\n    const qb::Comp* entry = nullptr;', a)
+    task = replace(text[a + len(parts):b], 'result.bytes', 'bytes')
+    return (text[:chart] + '    const auto file_bytes = jobs.run([&] {\n' +
+            indent(text[chart:a], '  ') +
+            '    }, [&](const char* part, uint64_t& bytes) {\n' + task +
+            '    });\n    result.bytes += file_bytes;\n' + text[b + len('    }\n'):])
 
 
 def stage_tracks(launcher: Path, out: Path):
@@ -26,7 +47,7 @@ def stage_tracks(launcher: Path, out: Path):
             for table in ["Ghm", "Ghvh", "Ghsh"]:
                 text = replace(text, f"&{table}OfficialTable", "&NoOfficialTable")
             text = replace(text, ' / "PAK" / ', ' / "pak" / ')
-            text = replace(text, '  if (!f) throw Failure("not written:', '  f.close();\n  if (!f) throw Failure("not written:')
+            text = stage_song_jobs(text)
         elif name == "gh_formats":
             text = replace(text, '#include <stb_image.h>', '''#define STB_IMAGE_STATIC
 #define STBI_ONLY_ZLIB

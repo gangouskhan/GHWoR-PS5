@@ -203,6 +203,10 @@ int main() {
   const auto first = run();
   assert(first.ready && first.installed && first.warnings == 2 && !first.imported);
   assert(std::any_of(events.begin(), events.end(), [](const Event& e) {
+    return e.kind == Kind::log && e.detail.starts_with("base elapsed_ms=") &&
+           e.detail.contains(" bulk_bytes=") && e.detail.contains(" write_ms=");
+  }));
+  assert(std::any_of(events.begin(), events.end(), [](const Event& e) {
     return e.kind == Kind::log && e.title == "ISO files found" && e.detail == "3";
   }));
   assert(read(home / "assets/default.xex") == xex);
@@ -270,11 +274,19 @@ int main() {
   const auto unchanged = read(inbox / "04.iso");
   auto earlier = import();
   assert(earlier.ready && earlier.looks == 3 && earlier.imported == 3 && earlier.songs == 74 + 73 + 42 && !earlier.warnings);
+  for (const char* part : {"songs", "characters"})
+    assert(std::any_of(events.begin(), events.end(), [&](const Event& e) {
+      return e.kind == Kind::log && e.detail.starts_with(std::string(part) + " elapsed_ms=");
+    }));
   for (const char* source : {"gh2", "gh3", "gha"}) assert(fs::exists(legacy / source / "library.txt"));
   assert(!fs::exists(mods / "imported-gh2"));
   assert(read(inbox / "04.iso") == unchanged);
+  events.clear();
   repeat = run();
   assert(repeat.ready && !repeat.warnings && !repeat.songs && !repeat.looks && !repeat.imported);
+  assert(std::none_of(events.begin(), events.end(), [](const Event& e) {
+    return e.detail.contains("elapsed_ms=");
+  }));
   assert(read(sentinel) == Bytes({3,1,4}));
   // Check that a blocked character list cannot overwrite a player file.
   fs::rename(enabled, mods / "retained-list");

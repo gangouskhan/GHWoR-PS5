@@ -1,9 +1,9 @@
 #include "gh/installer.h"
+#include "gh/import_io.h"
 
 #include <algorithm>
-#include <cstdio>
+#include <chrono>
 #include <fstream>
-#include <memory>
 #include <optional>
 #include <sstream>
 #include <stdexcept>
@@ -18,6 +18,26 @@ struct Disc {
   Path path;
   uint32_t id;
   iso::Image image;
+};
+
+struct ImportTimer {
+  using Clock = std::chrono::steady_clock;
+  const Clock::time_point start = Clock::now();
+  const ImportTraffic before = ImportOutput::traffic();
+
+  void log(const Notify& notify, const char* game, const char* part) const {
+    using namespace std::chrono;
+    const auto after = ImportOutput::traffic();
+    const auto elapsed = duration_cast<milliseconds>(Clock::now() - start).count();
+    std::string detail = std::string(part) + " elapsed_ms=" + std::to_string(elapsed);
+    // Only base and song imports use the bulk writer. Its calls can
+    // overlap conversion, so these two timings are not additive.
+    if (after.bytes > before.bytes) {
+      detail += " bulk_bytes=" + std::to_string(after.bytes - before.bytes) +
+                " write_ms=" + std::to_string(duration_cast<milliseconds>(after.writing - before.writing).count());
+    }
+    notify({Kind::log, game, std::move(detail)});
+  }
 };
 
 void require(bool ok, const std::string& message) {
@@ -105,23 +125,17 @@ void install_base(const Path& home, const Disc& disc, Version version, const Not
       return path;
     };
     for (const auto& dir : image.directories) fs::create_directories(child(dir));
-    // Stream the disc once. Never allocate an entire multi-gigabyte image.
-    using File = std::unique_ptr<std::FILE, decltype(&std::fclose)>;
-    File input(std::fopen(disc.path.c_str(), "rb"), &std::fclose);
-    require(bool(input), "Disc image is no longer readable");
-    std::vector<uint8_t> buffer(1024 * 1024);
+    iso::Reader input(disc.path);
+    require(input.ok(), "Disc image is no longer readable");
+    std::vector<uint8_t> buffer(ImportOutput::chunk);
     uint64_t done = 0;
     int shown = -1;
     for (const auto& file : image.files) {
-      File output(std::fopen(child(file.path).c_str(), "wb"), &std::fclose);
-      require(bool(output), "Cannot create game files. Check storage and write access.");
-      require(fseeko(input.get(), static_cast<off_t>(file.offset), SEEK_SET) == 0,
-              "Cannot seek in the disc image");
+      ImportOutput output(child(file.path));
       for (uint64_t remaining = file.size; remaining;) {
         const size_t bytes = std::min<uint64_t>(remaining, buffer.size());
-        require(std::fread(buffer.data(), 1, bytes, input.get()) == bytes, "Disc read failed");
-        require(std::fwrite(buffer.data(), 1, bytes, output.get()) == bytes,
-                "Write failed. Check free space.");
+        require(input.Read(file.offset + (file.size - remaining), buffer.data(), bytes), "Disc read failed");
+        output.append({buffer.data(), bytes});
         done += bytes;
         remaining -= bytes;
         const int percent = static_cast<int>(done * 100 / image.total_bytes);
@@ -132,7 +146,7 @@ void install_base(const Path& home, const Disc& disc, Version version, const Not
                   std::to_string(image.total_bytes >> 20) + " MiB", percent});
         }
       }
-      require(std::fclose(output.release()) == 0, "Cannot finish writing. Check free space.");
+      output.finish();
     }
     check_base(stage, version);
     require(!fs::exists(home / "assets"), "The assets folder already exists");
@@ -253,8 +267,10 @@ Result run(const Path& home, const Notify& notify, Version version,
         const auto id = inspect(path, version).id;
         if (id == kWarriors) {
           if (!have_base) {
+            const ImportTimer timer;
             install_base(home, inspect(path, version, id), version, notify);
             result.installed = have_base = true;
+            timer.log(notify, "Warriors of Rock", "base");
           }
         } else {
           const auto game = identify(id);
@@ -295,7 +311,9 @@ Result run(const Path& home, const Notify& notify, Version version,
           staged = true;
           notify({Kind::progress, game.name, characters ? "Preparing characters" : "Preparing tracklist", 0});
           const auto convert_part = characters ? cast : importer;
+          const ImportTimer timer;
           const int count = convert_part(game, disc->path, disc->image, assets, stage, notify);
+          timer.log(notify, game.name, characters ? "characters" : "songs");
           require(count > 0 && (characters || count == game.songs) &&
                   complete(stage, game, characters), characters ? "Incomplete character pack" : "Incomplete tracklist");
           // On loss of power the engine ignores a listed pack with no files,

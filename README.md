@@ -4,39 +4,52 @@
 
 An unofficial native PS5 homebrew port of [Gustavo Garcia and the GHWoR team's Ultimate Edition 2.2.0](https://github.com/ElGuslml/GHWoR-Ultimate-Edition). Play offline with a DualSense or compatible guitar. Import optional Xbox 360 discs into Quickplay+ and keep progress separate for each local PS5 user.
 
-**[Download v1.1.0 for PS5](https://github.com/gangouskhan/GHWoR-PS5/releases/download/v1.1.0/GHWoR-PS5-v1.1.0-native.zip)** · [Release notes](https://github.com/gangouskhan/GHWoR-PS5/releases/tag/v1.1.0) · [Installation guide](docs/console.md) · [Troubleshooting](docs/console.md#storage-and-troubleshooting)
+**[Download v1.1.1 for PS5](https://github.com/gangouskhan/GHWoR-PS5/releases/download/v1.1.1/GHWoR-PS5-v1.1.1-native.zip)** · [Release notes](https://github.com/gangouskhan/GHWoR-PS5/releases/tag/v1.1.1) · [RecompStore](https://recompstore.com/game/PPSA98683) · [Installation guide](docs/console.md)
 
-## Guitar Setup RC2 needs PS5 testers
+**New in v1.1.1** — Register a guitar from the game tile. Each PS5 user can save a preferred reader and calibration. The game tries other compatible readers if the first fails. This update also reduces work on the rendering thread during songs and processes eligible disc imports in parallel. Rhythm mode keeps FSR 1 at 2×. [Reading the song report](docs/video.md#reading-the-song-report)
 
-**Guitar support requires testing on a PS5.** RC2 adds the **CRKD Gibson Les Paul Blueberry Burst Pro (multi-platform)**. We also welcome logs for the PlayStation RIFFMASTER, Gibson SG (including the 20th Anniversary edition), Kramer and wired Xbox 360 Xplorer. Stable v1.1.0 remains available above.
+> [!IMPORTANT]
+> **Guitar support requires testing on a PS5.** Please share a registration log for each guitar and connection you try, even if setup fails or everything works. Results from the PlayStation RIFFMASTER, Gibson SG, Kramer, wired Xbox 360 Xplorer and older Guitar Hero receivers are particularly helpful. [How to share a guitar log](#share-your-guitar-log-on-github)
 
-[Download the RC2 native ZIP](https://github.com/gangouskhan/GHWoR-PS5/releases/download/v1.1.1-rc2/GHWoR-PS5-v1.1.1-rc2-native.zip) · [Release notes](https://github.com/gangouskhan/GHWoR-PS5/releases/tag/v1.1.1-rc2) · [Full registration guide](https://github.com/gangouskhan/GHWoR-PS5/blob/v1.1.1-rc2/README.md#register-a-guitar)
+**Song and character imports** — Import 189 song entries from Guitar Hero II, Guitar Hero III and Aerosmith, plus 321 character looks from eight games. [How to select imported characters](#how-to-select-imported-characters)
 
-If you already have the game, replace only the `PPSA98683` app folder in its current location. Keep `/data/ghwor/` intact. Launch **Guitar Setup RC2** from the game tile.
+> [!IMPORTANT]
+> You need a PS5 homebrew setup that launches directory-style native apps and your own compatible Xbox 360 **Warriors of Rock** ISO. Choose the **native ZIP** under Releases. GitHub's source archives contain the port code. The player package includes the recompiled code and runtime. It contains no disc images, original game executable, music, charts or installed game assets.
 
-**Multi-platform Les Paul** — Set the slider to **P3** and use **dial 1**. Connect a wired USB data cable first. RC2 recognizes this mode as **Guitar Hero P3** (`12ba:0100`). RC1 skips this USB ID. To test the paired 2.4 GHz receiver, save the wired log first and repeat with only the receiver connected.
+## Register a guitar
 
-After Disc Setup and the profile screen, press **Triangle** at **Connect a guitar** or **Confirm your guitar**. Follow the prompts. At **Review controls** on the Les Paul, tap **Start** and **Select** separately and note what changes for Pause and Star button. Press **Cross** on the DualSense to save. The earlier Fret Test cannot create a registration log.
+**Guitar Setup** runs entirely from the game tile. Players updating from v1.1.0 can register a guitar after Disc Setup. If you already registered a guitar in a v1.1.1 test build, your settings carry over.
+
+The app tries the saved input method first for a matching USB guitar. If it fails to open or stops delivering valid input, the app tries the remaining compatible methods, including **USB FS** and **USBD**. A working fallback applies to this session. Register again to change the saved preference.
+
+**Multi-platform Les Paul** — Set the slider to **P3** and the mode dial to **1** before connecting. Try a wired USB data cable first. To test the paired 2.4 GHz receiver too, save a copy of the wired log, close the game and repeat registration with only the receiver connected. Label each log with its connection. The app calls this input **Guitar Hero P3** because several guitars and adapters share USB ID `12ba:0100`.
+
+1. Keep a DualSense handy. Connect one guitar. For a PlayStation RIFFMASTER, CRKD Gibson SG or Kramer, start in **PS5 mode** with the paired receiver or a supported wired data cable. Power on and choose a PS5 user if asked. For the wired Xbox 360 Xplorer, plug it directly into the console.
+2. Launch the game. **After Disc Setup and the profile screen**, press **Triangle** at **Connect a guitar** or **Confirm your guitar**. For DualSense play, press **Cross** or let the countdown finish. The earlier Fret Test is optional and cannot save a registration.
+3. Press and release **green, red, yellow, blue, orange** in order on the same guitar. Strum up, then down. Hold **green + red**, strum down and release.
+4. Push and release the whammy bar, then raise and lower the neck. Tap **Options** to skip an unavailable motion. **PS5 buttons** mode skips these checks because it receives only button presses.
+5. At **Review controls**, try the guitar’s pause and Star Power buttons. On the multi-platform Les Paul, tap **Start**, release it, then tap **Select**. Note whether **Pause** and **Star button** each change to **OK**. Press **Cross** on the DualSense to save and play, or **Triangle** to retry. Release all buttons. Try the guitar in **Quickplay+**.
+
+The app saves one preferred input method and calibration in `guitar.cfg` under the launching PS5 user’s profile. To change it, press **Triangle** again at the controls prompt on a later launch. In **PS5 buttons** mode, hold **green + orange** and strum down at **Confirm your guitar** on each launch or after reconnecting. Press **Circle** at this prompt for DualSense play.
 
 ### Share your guitar log on GitHub
 
 1. Complete registration and try a song in **Quickplay+**. If setup stalls, **hold Options on the DualSense for two seconds** to finish the report and keep your previous settings.
 2. Close the game and use your PS5 file manager to copy `/data/ghwor/logs/guitar-registration.log` to your computer. If the problem appears when you reopen the game, also copy `/data/ghwor/logs/guitar-reconnect.log` from that launch.
 3. Review the files for personal information. Open a matching issue or [create a GitHub issue](https://github.com/gangouskhan/GHWoR-PS5/issues/new). Drag the log into the comment box and wait for the upload to finish. If GitHub rejects the extension, rename the copy to `guitar-registration.txt`.
-4. Include **v1.1.1-rc2**, PS5 firmware, exact guitar model, mode (for example P3, dial 1), cable or receiver, and front or rear USB port. Say which checks passed, how the guitar played in a song and whether it reconnected. For a failed check, say what you pressed and what the screen showed. Submit the issue or comment.
+4. Include the build number from the top of your log, PS5 firmware, exact guitar model, mode (for example P3, dial 1), cable or receiver, and front or rear USB port. Say which checks passed, how the guitar played in a song and whether it reconnected. For a failed check, say what you pressed and what the screen showed. Submit the issue or comment.
 
 Only the guitar logs are needed. Nothing is uploaded automatically. Keep your full boot and game logs, saves, ISOs and game files private.
 
-## Stable release
+The registration log records input methods, timing, control checks and the handoff to gameplay. It omits account names, user IDs, serial numbers and raw button streams. Starting another manual registration moves your last report to `guitar-registration-previous.log`.
 
-**New in v1.1.0** — Import 189 song entries from Guitar Hero II, Guitar Hero III and Aerosmith, plus 321 character looks from eight games. [How to select imported characters](#how-to-select-imported-characters)
-
-> [!IMPORTANT]
-> You need a PS5 homebrew setup that launches directory-style native apps and your own compatible Xbox 360 **Warriors of Rock** ISO. Choose the **native ZIP** under Releases. GitHub's source archives contain the port code. The player package includes the recompiled code and runtime. It contains no disc images, original game executable, music, charts or installed game assets.
+**Reading the result.** An earlier `direct=13` can appear alongside successful input. Check `selected source` and `gameplay USB receiving` for the working method. Manual registration can include up to four `unrecognised HID` entries from known guitar vendors. These list model and interface details only. Other accessories may share the vendor, so tell us what you connected.
 
 ## Install and play
 
-Extract the native ZIP. Copy the **`PPSA98683`** folder from `data/homebrew/` to **one** of these locations. Keep `eboot.bin` directly inside `PPSA98683`.
+In [RecompStore](https://recompstore.com/game/PPSA98683), install or update **Guitar Hero: Warriors of Rock**. On a first install, start the game once to create the ISO folder, then follow the disc instructions below.
+
+For a manual install, extract the native ZIP. Copy the **`PPSA98683`** folder from `data/homebrew/` to **one** of these locations. Keep `eboot.bin` directly inside `PPSA98683`.
 
 | App storage | App folder on PS5 | Data folder on PS5 |
 | --- | --- | --- |
@@ -111,14 +124,18 @@ Choose **Guitar** or **Bass** in the lobby. The DualSense uses the Guitar Hero I
 
 **Menu prompts use Xbox buttons.** Use the D-pad to navigate. A means Cross (confirm), B means Circle (back), X means Square, and Y means Triangle. Start means Options and Back means a touchpad click. Once a song starts, Cross plays **orange**.
 
-A physical guitar uses its own fret buttons and strum bar. Use the whammy bar for sustains, tilt the neck or press Share / Create for Star Power, and press Options to pause.
+Use the guitar’s frets and strum bar. On PlayStation, **Options** pauses. Try **P1** (R3) or a touchpad click for Star Power. Full guitar reports can also provide whammy and tilt. Direct guitar reports can include Share / Create. **PS5 buttons** combines both fret banks and lacks analog whammy and tilt. On Xplorer, use **Start** to pause and **Back** or tilt for Star Power.
 
 ## Supported guitars
 
-Use a **PlayStation** model in PS5 mode. Attach the USB receiver or a supported wired data cable before launch. PS4 mode is also recognized for the devices below.
+Start the PlayStation RIFFMASTER, SG or Kramer in **PS5 mode**. The app also recognizes their PS4 modes. Use **P3**, **dial 1** for the multi-platform Les Paul.
 
-| Guitar | Connection | Recognized PS5 USB IDs |
+| Guitar | Connection | Recognized USB IDs |
 | --- | --- | --- |
+| CRKD Gibson Les Paul Blueberry Burst Pro (multi-platform, P3 test) | Wired / 2.4 GHz USB receiver | `12ba:0100` |
+| RedOctane Xplorer (Xbox 360 test) | Wired USB | `1430:4748` |
+| PS3 Guitar Hero Les Paul, World Tour, GH5 and Warriors of Rock (test candidates) | Matching USB receiver | `12ba:0100` |
+| Guitar Hero PC/Mac, including World Tour (experimental) | USB receiver | `1430:474c` |
 | PDP / Turtle Beach RIFFMASTER | USB receiver | `0e6f:0249` |
 | CRKD Gibson SG | Wired / USB receiver | `3651:1600` / `3651:5600` |
 | CRKD Gibson SG 2026 | Wired / USB receiver | `3651:8600` / `3651:8610` |
@@ -126,9 +143,11 @@ Use a **PlayStation** model in PS5 mode. Attach the USB receiver or a supported 
 
 **Gibson SG 20th Anniversary** — Check the PlayStation version against the SG IDs above. The port recognizes both generations of SG reports. The anniversary edition still needs a physical test.
 
-**Testing status** — DualSense gameplay has been tested on PS5. Guitar support is experimental. The USB decoder has been tested with sample reports, and live guitar pairing, input timing and compatibility still need confirmation. The PS4 Mad Catz Stratocaster and PDP Jaguar have report decoders only. This build cannot pair Bluetooth guitars. Xbox and six-fret guitars are unsupported.
+**Hardware reports.** The wired multi-platform Les Paul passed registration through USB FS and reached gameplay on RC2. A player reported success with Xplorer Test 2. The exact Xplorer reader remains unconfirmed. The older PS3 models share a USB ID and can differ in tilt behaviour. Try Select for Star Power and report your result. Please share results for your exact guitar and connection.
 
-**Test before installing a disc.** Hold **Triangle** on your DualSense during the opening screen for Fret Test. Look for `RECEIVING` and try every fret, the strum bar, whammy and tilt. Hold Options for two seconds to return. See [Fret Test](docs/diagnostic.md), [guitar IDs and mappings](docs/guitars.md) and [USB troubleshooting](docs/usb.md).
+**Connection limits.** The PS4 Mad Catz Stratocaster and PDP Jaguar have report decoders only. This app cannot pair Bluetooth guitars. Xbox RIFFMASTER, keyboard mode and six-fret guitars remain unsupported.
+
+**Optional Fret Test** — Hold **Triangle** during the opening screen to check inputs before installing a disc. Hold **Options** for two seconds to return. Use **Connect a guitar** after Disc Setup to save settings and create the registration report. See [Fret Test](docs/diagnostic.md), [guitar IDs and mappings](docs/guitars.md) and [USB troubleshooting](docs/usb.md).
 
 ## Graphics
 

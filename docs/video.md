@@ -8,7 +8,20 @@ The first pass uses AMD's edge-adaptive spatial upsampling (EASU) on the complet
 
 When display following is enabled, the guest timer uses the nominal rate of the selected Vulkan display mode if it matches the game rate or a small whole multiple within 0.5%. For example, 59.94 Hz and 119.88 Hz both yield a 59.94 Hz timer for the 60 FPS target. The timer does not measure individual TV refreshes. The song clock still uses elapsed time, and calibration remains unchanged.
 
-The shader cache survives app upgrades. Outside songs the runtime can compile new pipelines on its workers. During play a cache miss builds the actual pipeline once, avoiding the extra temporary pipeline that can cause Vulkan to withhold the frame. This can still delay a frame on a cache miss. The song report includes compile times, skipped presentations, and intervals over 25 ms between successful Vulkan present calls. A compile within a long interval may have contributed to the delay.
+## Frame pacing during songs
+
+The shader cache survives upgrades. During gameplay, a cache miss sends the real graphics pipeline to the existing Vulkan workers while the command processor continues recording the frame. Repeated draws share the pending pipeline. The processor finishes any queued work and joins the workers before replaying the commands, so the first draw uses the finished shader. A failed creation suppresses only draws that need the failed pipeline and allows a retry. With workers unavailable or asynchronous compilation disabled, the game compiles synchronously. The menu keeps its previous loading behaviour.
+
+The PS5 timer keeps the same display rate and guest clock. Within the configured wake-up margin the last 250 microseconds use the CPU pause instruction to reduce the risk of the scheduler delaying a vertical blank. This adds no extra frame of buffering.
+
+### Reading the song report
+
+Finish a song, return to results and check the newest `/data/ghwor/logs/ghwor_*.log`. For comparisons, keep the same graphics preset, difficulty, venue and controller. Play twice to distinguish first-use compilation from repeated play. Keep the cache in place.
+
+- `[PS5 frames]` gives skipped presentations, first uses and intervals over 25 ms between successful Vulkan presents. A compile completing during a gap may have contributed to the delay.
+- `[PS5 pipelines]` counts jobs given to the queue, batches, creation failures and time the processor spent finishing outstanding work at submission. Parallel compile times can overlap.
+- `[PS5 pacing]` reports the lowest and latest queue 1% lows. Every 60 intervals it averages the slowest six of the last 600 intervals, then converts that time to FPS. It requires a complete window and discards any partial window on pause. It measures CPU submission timing. Display flips and TV latency require separate measurements.
+- `[frames] the song:` counts game updates that spanned multiple vertical blanks.
 
 ## Local GPU test
 

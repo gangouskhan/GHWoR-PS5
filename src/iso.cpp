@@ -15,13 +15,14 @@
 
 #include <algorithm>
 #include <array>
-#include <cstdio>
+#include <cerrno>
 #include <cstring>
 #include <iterator>
 #include <map>
 #include <set>
 #include <utility>
 
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -43,45 +44,6 @@ constexpr size_t kMaxPath = 1023;
 constexpr uint64_t kMaxReadFile = 256u * 1024 * 1024;
 
 static_assert(sizeof(off_t) >= 8, "XGD images require 64-bit file offsets");
-
-class Reader {
- public:
-  explicit Reader(const std::filesystem::path& path) {
-    if (path.native().find('\0') != std::string::npos) return;
-    stream_ = std::fopen(path.c_str(), "rb");
-    if (!stream_) return;
-    struct stat info {};
-    if (fstat(fileno(stream_), &info) != 0 || !S_ISREG(info.st_mode) || info.st_size < 0) {
-      std::fclose(stream_);
-      stream_ = nullptr;
-      return;
-    }
-    size_ = static_cast<uint64_t>(info.st_size);
-  }
-
-  Reader(const Reader&) = delete;
-  Reader& operator=(const Reader&) = delete;
-
-  ~Reader() {
-    if (stream_) std::fclose(stream_);
-  }
-
-  bool ok() const { return stream_ != nullptr; }
-  bool Contains(uint64_t offset, uint64_t length) const {
-    return offset <= size_ && length <= size_ - offset;
-  }
-
-  bool Read(uint64_t offset, void* out, size_t length) {
-    if (!Contains(offset, length)) return false;
-    if (length == 0) return true;
-    if (fseeko(stream_, static_cast<off_t>(offset), SEEK_SET) != 0) return false;
-    return std::fread(out, 1, length, stream_) == length;
-  }
-
- private:
-  FILE* stream_ = nullptr;
-  uint64_t size_ = 0;
-};
 
 uint16_t U16(const uint8_t* p) { return uint16_t(p[0] | (p[1] << 8)); }
 uint32_t U32(const uint8_t* p) {
@@ -216,6 +178,41 @@ Status ReadIndex(const std::filesystem::path& path, Image& image, bool root_only
 
 }  // namespace
 
+Reader::Reader(const std::filesystem::path& path) {
+  if (path.native().find('\0') != std::string::npos) return;
+  const int fd = ::open(path.c_str(), O_RDONLY | O_NOFOLLOW);
+  if (fd < 0) return;
+  struct stat info {};
+  if (fstat(fd, &info) != 0 || !S_ISREG(info.st_mode) || info.st_size < 0) {
+    ::close(fd);
+    return;
+  }
+  fd_ = fd;
+  size_ = static_cast<uint64_t>(info.st_size);
+}
+
+Reader::~Reader() {
+  if (ok()) ::close(fd_);
+}
+
+bool Reader::Contains(uint64_t offset, uint64_t length) const {
+  return ok() && offset <= size_ && length <= size_ - offset;
+}
+
+bool Reader::Read(uint64_t offset, void* out, size_t length) const {
+  if (!Contains(offset, length)) return false;
+  auto* cursor = static_cast<uint8_t*>(out);
+  while (length) {
+    const auto n = ::pread(fd_, cursor, std::min<size_t>(length, 8u << 20), static_cast<off_t>(offset));
+    if (n < 0 && errno == EINTR) continue;
+    if (n <= 0) return false;
+    length -= n;
+    offset += n;
+    cursor += n;
+  }
+  return true;
+}
+
 Status Read(const std::filesystem::path& path, Image& image) {
   return ReadIndex(path, image, false);
 }
@@ -225,11 +222,14 @@ Status ReadRoot(const std::filesystem::path& path, Image& image) {
 }
 
 bool ReadFile(const std::filesystem::path& path, const File& file, std::vector<uint8_t>& out) {
+  return Reader(path).ReadFile(file, out);
+}
+
+bool Reader::ReadFile(const File& file, std::vector<uint8_t>& out) const {
   out.clear();
-  Reader reader(path);
-  if (!reader.ok() || file.size > kMaxReadFile || !reader.Contains(file.offset, file.size)) return false;
+  if (file.size > kMaxReadFile || !Contains(file.offset, file.size)) return false;
   out.resize(static_cast<size_t>(file.size));
-  if (reader.Read(file.offset, out.data(), out.size())) return true;
+  if (Read(file.offset, out.data(), out.size())) return true;
   out.clear();
   return false;
 }

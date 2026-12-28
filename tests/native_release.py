@@ -13,7 +13,7 @@ from zipfile import ZipFile
 ROOT = Path(__file__).resolve().parents[1]
 APP = ROOT / "build/native"
 TITLE = "PPSA98683"
-ARCHIVE = ROOT / "dist/GHWoR-PS5-v1.1.0-native.zip"
+ARCHIVE = ROOT / "dist/GHWoR-PS5-v1.1.1-native.zip"
 
 
 def entry_and_code(path):
@@ -33,6 +33,7 @@ def check_update(z, root, home):
                  "userdata/Mods/enabled.txt", "userdata/Mods/imported-gh3/mod.toml",
                  "userdata/profiles/12345678/clonehero/scores.txt", "userdata/B13EBABEBABEBABE/41560883/00000001/save",
                  "userdata/profiles/12345678/B13EBABEBABEBABE/41560883/00000001/save",
+                 "userdata/profiles/12345678/guitar.cfg", "logs/guitar-registration.log",
                  "userdata/profiles/12345678/graphics.txt", "userdata/profiles/12345678/.rc3-imported", "userdata/profiles/11111111/ghwor_options.toml",
                  "userdata/0000000000000000/41560883/00000002/pack/songs.txt",
                  "ghwor.toml", "ghwor_options.toml", "assets/installed", "logs/boot.log"):
@@ -95,12 +96,26 @@ def validate():
         assert set(home.rglob("*")) == {home / "isos", marker}
         assert marker.stat().st_size == (ROOT / "deploy" / marker.relative_to(temp)).stat().st_size == 0
         param = json.loads((title / "sce_sys/param.json").read_text())
-        assert param["titleId"] == TITLE and param["contentVersion"] == "02.002.018"
+        assert param["titleId"] == TITLE and param["contentVersion"] == "02.002.025"
         assert param["downloadDataSize"] == 0
         assert not any((title / name).exists() for name in ("isos", "assets", "userdata", ".install", "logs"))
         binary = (title / "eboot.bin").read_bytes()
-        assert b"[GHWoR] v1.1.0 CPU initialization complete" in binary
-        assert b"[GHWoR] v1.1.0 native main reached" in binary
+        assert b"v1.1.1-rc" not in binary
+        assert b"[GHWoR] v1.1.1 CPU initialization complete" in binary
+        assert b"[GHWoR] v1.1.1 native main reached" in binary
+        assert "Guitar Hero: Warriors of Rock - Ultimate Edition" == param["localizedParameters"]["en-US"]["titleName"]
+        assert b"[PS5 build] v1.1.1 guitar input" in binary
+        assert b"GHWoR PS5 v1.1.1 | %s" in binary
+        assert b"Xplorer Xbox 360" in binary and b"Guitar Hero PC/Mac" in binary
+        assert b"USB INPUT DENIED" in binary and b"[Fret Test] reports=" in binary
+        assert b"sceUsbdInterruptTransfer" in binary and b"usb_fs=" in binary
+        for label in (b"guitar-registration.log", b"guitar-registration-previous.log", b"guitar-reconnect.log",
+                      b"guitar.cfg", b"PS5 buttons", b"System HID", b"gameplay pad receiving",
+                      b"Guitar Hero P3", b"P3 %04x:%04x", b"whammy_raw=", b"select_seen=",
+                      b"reader fallback preferred=", b"failed=%s transfer_error=%d fallback=%d",
+                      b"unrecognised HID", b"input=unopened",
+                      b"Connect a guitar", b"other_frets_at_step=", b"observed_max_gap_us", b"usb_poll_mean_us"):
+            assert label in binary, label
         assert b"[PS5 stereo]" in binary
         assert b"[PS5 mixed audio]" in binary
         assert b"[PS5 Vorbis]" in binary and b"stream waits" in binary
@@ -116,6 +131,7 @@ def validate():
         assert b"Direct memory thread stacks at launch" in binary
         assert b"PS5 clock resolution" in binary
         for item in (b"[PS5 FSR1] EASU + RCAS", b"[PS5 frames]", b"[PS5 pacing]", b"graphics.txt",
+                     b"queue 1% low over 600 intervals", b"[PS5 pipelines]",
                      b"Hold Options for graphics", b"D-pad to choose", b"Stage 60", b"Performance", b"Original"):
             assert item in binary, item
         for name in ("easu", "rcas"):
@@ -158,19 +174,24 @@ def validate():
         for doc in (guide, (ROOT / "README.md").read_text()):
             for text in (f"/data/homebrew/{TITLE}/", f"/mnt/ext1/homebrew/{TITLE}/", "M.2", "/data/ghwor/isos/",
                          "DualSense controls", "L2", "L1", "R1", "R2", "Open bass note", "Star Power",
-                         "Supported guitars", "RIFFMASTER", "20th Anniversary", "3651:8610", "3958:5600",
+                         "Supported guitars", "Xplorer", "1430:4748", "RIFFMASTER", "20th Anniversary", "3651:8610", "3958:5600",
+                         "Blueberry Burst", "12ba:0100", "dial 1", "Select", "1430:474c",
+                         "USB FS", "USBD", "unrecognised HID", "direct=13",
                          "Quickplay+", "World Tour", "Metallica", "Smash Hits", "Van Halen", "Guitar Hero 5",
                          "Band Hero", "Guitar Hero II | 74", "Legends of Rock | 73", "Aerosmith | 42 | 154",
                          "Smash Hits | 48 | 1", "Mario Greendale",
                          "checks songs and characters separately", "Choose a rocker", "Change Rocker", "available immediately",
                          "Imported characters do not appear when you first create a profile", "player card", "20 starting rockers",
-                         "Gustavo Garcia", "v1.1.0"):
+                         "Gustavo Garcia", "v1.1.0", "v1.1.1", "Connect a guitar", "green + orange",
+                         "guitar-registration.log", "guitar-reconnect.log", "guitar.cfg", "PS5 buttons"):
                 assert text in doc, text
         for line in (ROOT / "ADDITIONAL-TERMS.md").read_text().splitlines():
             if line.startswith("> Includes code"):
                 assert line[2:] in (title / "NOTICES.md").read_text()
         for link in re.findall(r"\]\(([^)]+)\)", (title / "README.md").read_text()):
-            assert (title / link).is_file()
+            if link == "https://github.com/gangouskhan/GHWoR-PS5/issues/new":
+                continue
+            assert (title / link).is_file(), link
         subprocess.run(["sha256sum", "--quiet", "-c", "SHA256SUMS"], cwd=title, check=True)
         subprocess.run(["sha256sum", "--quiet", "-c", ARCHIVE.name + ".sha256"], cwd=ARCHIVE.parent, check=True)
         check_update(z, Path(temp), home)

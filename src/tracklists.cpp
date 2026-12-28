@@ -2,6 +2,7 @@
 // files by read-only ISO extents and uses ReXGlue's per-title directory.
 #include "gh/installer.h"
 #include "gh/legacy.h"
+#include "gh/song_jobs.h"
 #include "dlc.h"
 #include "dlc_index.h"
 #include "import_versions.h"
@@ -70,15 +71,24 @@ namespace gh::install {
 namespace {
 class Disc final : public launcher::SourceFiles {
  public:
-  Disc(const Path& path, const iso::Image& image) : path_(path) {
-    for (const auto& file : image.files) lookup_.emplace(lower(file.path), &file);
+  Disc(const Path& path, const iso::Image& image) : path_(path), reader_(path) {
+    if (!reader_.ok()) throw std::runtime_error("Disc image is no longer readable");
+    for (const auto& file : image.files) {
+      auto name = lower(file.path);
+      // All six retail libraries fit this budget. Keep the original
+      // one-at-a-time behavior for larger input banks.
+      if (name.starts_with("data/music/") && name.ends_with(".fsb.xen") &&
+          file.size > (64u << 20)) workers_ = 0;
+      lookup_.emplace(std::move(name), &file);
+    }
   }
+  unsigned workers() const { return workers_; }
   std::string Describe() const override { return path_.filename().string(); }
   bool Exists(std::string_view path) const override { return find(path) != nullptr; }
   std::optional<std::vector<uint8_t>> Read(std::string_view path) const override {
     const auto* file = find(path);
     std::vector<uint8_t> bytes;
-    if (!file || !iso::ReadFile(path_, *file, bytes)) return std::nullopt;
+    if (!file || !reader_.ReadFile(*file, bytes)) return std::nullopt;
     return bytes;
   }
   std::optional<std::vector<uint8_t>> ReadRange(std::string_view path, uint64_t offset,
@@ -86,7 +96,7 @@ class Disc final : public launcher::SourceFiles {
     const auto* file = find(path);
     if (!file || offset > file->size || size > file->size - offset) return std::nullopt;
     std::vector<uint8_t> bytes;
-    if (!iso::ReadFile(path_, {"", file->offset + offset, size}, bytes)) return std::nullopt;
+    if (!reader_.ReadFile({"", file->offset + offset, size}, bytes)) return std::nullopt;
     return bytes;
   }
 
@@ -96,9 +106,17 @@ class Disc final : public launcher::SourceFiles {
     return it == lookup_.end() ? nullptr : it->second;
   }
   Path path_;
+  iso::Reader reader_;
+  unsigned workers_ = 2;
   std::unordered_map<std::string, const iso::File*> lookup_;
 };
 }  // namespace
+
+unsigned song_workers(const launcher::SourceFiles& source) {
+  // Only the console disc adapter guarantees independent concurrent reads.
+  const auto* disc = dynamic_cast<const Disc*>(&source);
+  return disc ? disc->workers() : 0;
+}
 
 Tracklist identify(uint32_t id) {
   if (id == 0x415607E7) return {id, "Guitar Hero II", "imported-songs-gh2", 74, "gh2"};

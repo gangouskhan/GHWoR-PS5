@@ -84,13 +84,27 @@ int main(int argc, char** argv) {
     d.up = 42;
     d.down = 37;
     d.tick(5000, true, false, "USB 0e6f:0249 receiving");
+  } else if (strcmp(mode, "xplorer") == 0) {
+    uint8_t report[20]{0, 20, 0, 0, 66, 142, 0, 0, 0, 0, 0, 128, 0xc6, 0xfa};
+    gh::GuitarState state;
+    for (int step = 0; step < 27; ++step) {
+      report[2] = step % 2 ? (step % 4 == 1 ? 1 : 2) : 0;
+      report[3] = 0xb0;
+      CHECK(gh::decode_guitar(0x1430, 0x4748, report, sizeof(report), state));
+      d.sample(step * 40, 0x1430, 0x4748, state);
+    }
+    CHECK(d.name && d.up == 7 && d.down == 6 && d.state.frets == 7);
+    CHECK(!d.tick(1040, true, false, "USB 1430:4748 receiving"));
+  } else if (strcmp(mode, "denied") == 0) {
+    d.access_denied = true;
+    CHECK(!d.tick(2000, false, false, "Xplorer input unavailable (13) - see boot.log"));
   } else if (strcmp(mode, "waiting") == 0) {
     d.tick(16400, false, false, "No supported USB guitar");
   } else if (strcmp(mode, "error") == 0) {
     d.tick(200, false, true, "");
     d.tick(1677, false, true, "USB 0e6f:0249 unexpected report f2 (51 bytes)");
   } else {
-    fprintf(stderr, "usage: %s [output.ppm [live|waiting|error]]\n", argv[0]);
+    fprintf(stderr, "usage: %s [output.ppm [live|xplorer|denied|waiting|error]]\n", argv[0]);
     return 2;
   }
   d.draw(frame.data(), panel.data());

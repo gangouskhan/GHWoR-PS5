@@ -27,6 +27,25 @@ struct Image {
   uint64_t total_bytes = 0;
 };
 
+// Keep one handle open for an import. Reads are position-independent, so
+// parallel transfers cannot move another file's cursor.
+class Reader {
+ public:
+  explicit Reader(const std::filesystem::path& path);
+  Reader(const Reader&) = delete;
+  Reader& operator=(const Reader&) = delete;
+  ~Reader();
+
+  bool ok() const { return fd_ >= 0; }
+  bool Contains(uint64_t offset, uint64_t length) const;
+  bool Read(uint64_t offset, void* out, size_t length) const;
+  bool ReadFile(const File& file, std::vector<uint8_t>& out) const;
+
+ private:
+  int fd_ = -1;
+  uint64_t size_ = 0;
+};
+
 enum class Status {
   kOk,
   kCannotOpen,  // the file cannot be opened or read

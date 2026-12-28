@@ -189,5 +189,35 @@ int main() {
   CHECK(devices[0].id != first && devices[1].id == second);
   CHECK(driver.TakeDevicePresses(devices[0].id) == kPadLeftShoulder);
   driver.Shutdown();
+
+  // Mix XUSB and HID on different ports. A physical guitar retains its
+  // full signed axes and actual strum control when playing beside another.
+  gh::UsbReport xplorer{0x1430, 0x4748,
+                        {0, 20, 2, 0xb0, 65, 141, 0, 0, 0, 0, 0x34, 0x12, 0xc6, 0xfa}, 20};
+  push(xplorer);
+  push(riffmaster(8, 0), 1);
+  CHECK(driver.Initialize(context));
+  driver.EnumerateDevices(devices);
+  CHECK(devices.size() == 2 && devices[0].info.type == PadType::kX360);
+  CHECK(devices[0].identity.vendor == 0x1430 && devices[0].identity.product == 0x4748);
+  CHECK(devices[0].whammy_bar && devices[0].whammy_rests);
+  const auto wired = devices[0].id, receiver = devices[1].id;
+  auto wired_caps = driver.GetDeviceCapabilities(wired);
+  CHECK(wired_caps && wired_caps->subtype == 7 && wired_caps->supported.buttons == 0xf13f);
+  auto chord = driver.GetDeviceState(wired);
+  CHECK(chord && chord->buttons == 0xb002 && chord->thumb_rx == 0x1234 && chord->thumb_ry == -1338);
+  CHECK(driver.TakeDevicePresses(wired) == 0xb002);
+  CHECK(driver.TakeDevicePresses(receiver) == (kPadX | kPadDPadUp));
+  push({});
+  wait_for([&] { return !driver.GetDeviceState(wired); });
+  CHECK(driver.GetDeviceState(receiver) && !driver.TakeDevicePresses(wired));
+  xplorer.data[2] = xplorer.data[3] = xplorer.data[10] = 0;
+  xplorer.data[11] = 128;
+  push(xplorer);
+  wait_for([&] { driver.EnumerateDevices(devices); return devices.size() == 2; });
+  CHECK(devices[0].id != wired && devices[1].id == receiver);
+  state = driver.GetDeviceState(devices[0].id);
+  CHECK(state && !state->buttons && state->thumb_rx == -32768);
+  driver.Shutdown();
   std::puts("ReXGlue guitar provider and hotplug tests passed.");
 }

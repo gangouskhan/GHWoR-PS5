@@ -8,7 +8,7 @@
   "conceptId": "98683",
   "contentBadgeType": 1,
   "contentId": "UP9000-PPSA98683_00-GHWORPS5NATIVE02",
-  "contentVersion": "02.002.018",
+  "contentVersion": "02.002.025",
   "downloadDataSize": 0,
   "gameIntent": {"permittedIntents": [{"intentType": "launchActivity"}]},
   "kernel": {"flexibleMemorySize": 335544320},

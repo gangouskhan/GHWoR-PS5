@@ -1,6 +1,7 @@
 // The early disc games predate WoR's DLC layout. Feed their playable charts
 // and original streams to Ultimate Edition's game-file provider instead.
 #include "gh/legacy.h"
+#include "gh/import_io.h"
 #include "gh/gh2_midi.h"
 #include "gh/gh3_disc.h"
 #include "gh/legacy_audio.h"
@@ -30,13 +31,6 @@ void check(bool ok, const std::string& why) {
   if (!ok) throw std::runtime_error(why);
 }
 
-void write(const Path& file, std::span<const uint8_t> data) {
-  std::ofstream out(file, std::ios::binary);
-  out.write(reinterpret_cast<const char*>(data.data()), data.size());
-  out.close();
-  check(out.good(), "Cannot finish writing " + file.filename().string() + ". Check free space.");
-}
-
 uint32_t le32(const Bytes& bytes, size_t p) {
   return bytes.at(p) | uint32_t(bytes.at(p + 1)) << 8 | uint32_t(bytes.at(p + 2)) << 16 |
          uint32_t(bytes.at(p + 3)) << 24;
@@ -61,7 +55,7 @@ class Gh2Disc {
     check(index && index->size() == 411094 && iso::Crc32(index->data(), index->size()) == 0xefc339bb,
           "Unrecognized GH II disc catalog. Expected the Xbox 360 retail version.");
     const Path header = stage / "main.hdr";
-    write(header, *index);
+    write_import(header, *index);
     FileCollection entries;
     std::vector<s64> sizes;
     int version = 0;
@@ -125,7 +119,7 @@ Duration gh2_audio(const Gh2Info& info, const Bytes& data, const Path& stage,
         le32(data, first) == 0x5367674f, "Missing GH II Vorbis audio");
   auto size = data.size() - first;
   const std::string filename = id + ".ogg";
-  write(stage / filename, std::span(data).subspan(first));
+  write_import(stage / filename, std::span(data).subspan(first));
   auto decoder = launcher::AudioFile::Open({stage / filename, {}, {}});
   auto length = measure(decoder.get(), info.channels);
   manifest << "package=" << filename << "\npackage_size=" << size << "\nextents=0+" << size
@@ -160,7 +154,7 @@ Duration gh3_audio(const SourceFiles& files, const Gh3Song& info, const Path& st
   {
     auto bank = files.Read(info.bank);
     check(bank && bank->size() == info.bank_bytes, "Incomplete music bank for " + info.key);
-    write(path, *bank);
+    write_import(path, *bank);
   }
   Duration total{};
   auto part = [&](const char* name, int index, float volume, bool preview = false) {
@@ -200,7 +194,7 @@ void save_song(std::ostream& manifest, const Path& stage, const launcher::Custom
   const auto file = chart.id + "_song.pak.xen";
   auto pak = launcher::CustomSongPak(chart);
   check(!pak.empty(), "Cannot build chart for " + title);
-  write(stage / file, pak);
+  write_import(stage / file, pak);
   manifest << "title=" << title << "\nartist=" << artist << "\nguitar=" << guitar << "\nbass=" << bass
            << "\nband=" << std::max(guitar, bass) << "\nrate=" << duration.rate << "\nframes=" << duration.frames
            << "\nduration=" << seconds << "\ngain_db=0\nfile=data\\songs\\" << file << '|' << file << "\n\n";

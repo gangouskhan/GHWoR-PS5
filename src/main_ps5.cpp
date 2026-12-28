@@ -1,10 +1,12 @@
 // The app CRT calls this entry after running the PS5 preinit and C++ arrays.
 #include "ghwor_app.h"
+#include "gh/version.h"
 #include "gh/diagnostic.h"
 #include "gh/graphics.h"
 #include "gh/installer.h"
 #include "gh/install_screen.h"
 #include "gh/profile.h"
+#include "gh/registration.h"
 #include <ps5platform/fp.h>
 #include <ps5platform/klog.h>
 #include <rex/chrono.h>
@@ -28,14 +30,14 @@ constexpr char controls[] =
 
 // Log before static initialization. A failed constructor cannot open boot.log.
 void preinit() {
-  sceKernelDebugOutText(0, "[GHWoR] v1.1.0 native app entry, starting constructors\n");
+  sceKernelDebugOutText(0, "[GHWoR] " GHWOR_PS5_VERSION " native app entry, starting constructors\n");
   ps5_fp_ieee();
 }
 __attribute__((section(".preinit_array"), used)) void (*const early)() = preinit;
 
 // compiler-rt detects CPU features at priority 90.
 __attribute__((constructor(101))) void cpu_ready() {
-  sceKernelDebugOutText(0, "[GHWoR] v1.1.0 CPU initialization complete\n");
+  sceKernelDebugOutText(0, "[GHWoR] " GHWOR_PS5_VERSION " CPU initialization complete\n");
 }
 
 class BootLog {
@@ -167,7 +169,7 @@ void disc_setup(BootLog& log, gh::InstallScreen& screen) {
   for (;;) {
     if (test) {
       log.write("Opening Fret Test");
-      const int rc = gh::run_fret_test(screen.output());
+      const int rc = gh::run_fret_test(screen.output(), [&log](const char* line) { log.write(line); });
       if (!screen.open()) wait_for_close();
       screen.show(rc ? "Fret Test stopped" : "Fret Test finished",
                   "Press Cross to scan your ISOs.", -1, controls);
@@ -181,10 +183,10 @@ void disc_setup(BootLog& log, gh::InstallScreen& screen) {
 }  // namespace
 
 int main(int argc, char** argv) {
-  sceKernelDebugOutText(0, "[GHWoR] v1.1.0 native main reached\n");
+  sceKernelDebugOutText(0, "[GHWoR] " GHWOR_PS5_VERSION " native main reached\n");
   try {
     BootLog log;
-    log.write("GHWoR PS5 v1.1.0 (Ultimate Edition 2.2.0). Opening the display.");
+    log.write("GHWoR PS5 " GHWOR_PS5_VERSION " (Ultimate Edition 2.2.0). Opening the display.");
     gh::InstallScreen screen;
     if (!screen.open()) {
       log.write("Setup display unavailable, refusing to start an invisible installation");
@@ -203,6 +205,8 @@ int main(int argc, char** argv) {
                   "Close the game and relaunch with your PS5 user. No shared save will be used.");
       wait_for_close();
     }
+    gh::guitar::setup(screen, player);
+    log.write("Guitar setup finished. Registration reports are in /data/ghwor/logs/");
     // Return VideoOut before the Vulkan swapchain opens the display.
     screen.close();
     log.write("Initializing the PS5 runtime");

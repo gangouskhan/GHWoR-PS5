@@ -1,6 +1,6 @@
 # GHWoR for PS5
 
-This homebrew adaptation adds PS5 startup, disc setup, song and character imports, input, display, audio and build tooling. The port code is offered under GPL version 3, with upstream permissions and terms retained for the respective projects. The original game, its recompiled executable and its assets remain separate from the source license. The v1.1.0 port source archive includes BUILDING.md with the build instructions. The [port repository](https://github.com/gangouskhan/GHWoR-PS5) also hosts stable releases. The player package contains native recompiled title code. It omits the original disc executable, game assets and song packs. Use your own discs. Keep installed data and saves private.
+This homebrew adaptation adds PS5 startup, disc setup, song and character imports, input, display, audio and build tooling. The port code is offered under GPL version 3, with upstream permissions and terms retained for the respective projects. The original game, its recompiled executable and its assets remain separate from the source license. The [v1.1.0 Xplorer test source](https://github.com/gangouskhan/GHWoR-PS5/tree/codex/xplorer-support) includes BUILDING.md with the build instructions. The [port repository](https://github.com/gangouskhan/GHWoR-PS5) also hosts stable releases. The player package contains native recompiled title code. It omits the original disc executable, game assets and song packs. Use your own discs. Keep installed data and saves private.
 
 Includes code from GHWoR: Ultimate Edition, Copyright (c) 2026 Gustavo Garcia and the GHWoR: Ultimate Edition contributors (see AUTHORS.md): https://github.com/ElGuslml/GHWoR-Ultimate-Edition
 
@@ -17,6 +17,10 @@ The CPU detection and 128-bit division routines come from [LLVM compiler-rt](htt
 See the included licenses and third-party notices. The upstream notices also cover some desktop dependencies absent from the PS5 build.
 
 The native startup code and clean-room runtime module are from [PS5 Native App Boilerplate](https://github.com/drakmor/ps5-native-app-boilerplate/tree/dd44bbdc75437332ed22e3ba95126733419ef25a), Copyright (C) 2026 BlackBearReloaded, licensed under GPL-3.0-or-later. The program builds the runtime from the same revision. See the [runtime source](https://github.com/drakmor/ps5-native-app-boilerplate/tree/dd44bbdc75437332ed22e3ba95126733419ef25a/tooling/native) and the included licenses.
+
+## Wired Xplorer test
+
+The 27 December 2026 test build adds the wired RedOctane Xbox 360 Xplorer to USB discovery, input decoding, Fret Test and the ReXGlue driver. Thanks to the PS5 hardware tester for confirming the controls and to [PlasticBand](https://github.com/TheNathannator/PlasticBand) for documenting guitar reports.
 
 ## Changes for the PS5 release
 

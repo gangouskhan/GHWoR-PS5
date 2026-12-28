@@ -6,12 +6,14 @@
 namespace gh {
 
 // The low five bits of each bank are green, red, yellow, blue, orange.
-// Axes run from 0 at rest to 255 fully pressed or upright.
+// Keep the original readings for Fret Test. PlayStation axes are unsigned
+// bytes. XUSB already supplies the signed axes the game expects.
 struct GuitarState {
   uint8_t frets = 0;
   uint8_t solo_frets = 0;
-  uint8_t whammy = 0;
-  uint8_t tilt = 0;
+  int16_t whammy = 0;
+  int16_t tilt = 0;
+  bool xusb_axes = false;
   bool up = false;
   bool down = false;
   bool left = false;
@@ -21,7 +23,7 @@ struct GuitarState {
   bool p1 = false;
 };
 
-// Host-endian fields for a ReXGlue PadState with guitar subtype 6.
+// Host-endian fields for a ReXGlue guitar PadState.
 struct GuitarPad {
   uint16_t buttons = 0;
   int16_t thumb_rx = -32768;
@@ -30,9 +32,15 @@ struct GuitarPad {
 
 // Returns nullptr for unknown devices, including ordinary gamepads.
 const char* guitar_name(uint16_t vid, uint16_t pid) noexcept;
+// For manual registration diagnostics only. Never selects a reader.
+bool known_guitar_vendor(uint16_t vid) noexcept;
 bool is_ps5_guitar(uint16_t vid, uint16_t pid) noexcept;
+bool is_xplorer(uint16_t vid, uint16_t pid) noexcept;
+// Shared by PS3-style instruments, PC/Mac receivers and the CRKD Les Paul in P3 mode.
+bool is_p3_guitar(uint16_t vid, uint16_t pid) noexcept;
+constexpr size_t kP3ReportSize = 27;
 
-// Pass one complete HID input report, including its report ID. On failure
+// Pass one complete HID or XUSB input report including its header. On failure
 // returns false, clears out, and never reads beyond length.
 bool decode_guitar(uint16_t vid, uint16_t pid, const uint8_t* report,
                    size_t length, GuitarState& out) noexcept;

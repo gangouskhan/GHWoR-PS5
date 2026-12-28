@@ -1,0 +1,14 @@
+--- a/src/hid/prospero/prospero_pad_input_driver.cpp
++++ b/src/hid/prospero/prospero_pad_input_driver.cpp
+@@ -32,4 +32,6 @@
+ int sceUserServiceGetLoginUserIdList(Ps5UserList* list);
+ int scePadInit(void);
++// The title can reserve an already-verified guitar for its instrument driver.
++bool gh_guitar_user(int32_t user_id) __attribute__((weak));
+ int scePadOpen(int32_t user_id, int32_t port_type, int32_t index, const void* params);
+ int scePadGetHandle(int32_t user_id, int32_t port_type, int32_t index);
+@@ -207,3 +209,4 @@
+   void OpenSlot(size_t index, int32_t user_id) {
++    if (gh_guitar_user && gh_guitar_user(user_id)) return;
+     PadSlot& slot = slots[index];
+     ResetSlot(slot);

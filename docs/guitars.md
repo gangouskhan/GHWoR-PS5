@@ -6,7 +6,17 @@ After Disc Setup, press **Triangle** at the player controls prompt. Follow the f
 
 - **USB, System HID, USB FS and USBD** read the [identified guitar interface](usb.md). These methods can provide both fret banks, whammy and tilt. Wired Xplorer uses the three USB methods that support XUSB.
 - **PS5 guitar** reads the system controller service and checks for guitar data. The [public library exports](https://github.com/mihawk-99/PS5_PayloadSDK/blob/88d6e41ec7ee7e76d871ff14cd78b5cc4c8e5989/sce_stubs/libScePad.c) name the device class calls. The parser checks a [PlayStation layout documented by shadPS4](https://github.com/shadps4-emu/shadPS4/blob/main/src/core/libraries/pad/pad.h#L23-L83). The layout and availability on PS5 still need a hardware check.
-- **PS5 buttons** uses ordinary controller events. The five frets map to Cross, Circle, Triangle, Square and L1. Use the strum bar for up and down, Options to pause and P1 (R3) or touchpad click for Star Power. This path combines both fret banks and has no analog whammy or tilt. Hold **green + orange** and strum down to confirm the guitar on each launch or reconnect. This prevents automatically treating a DualSense as the saved guitar.
+- **PS5 buttons** uses ordinary controller events. The five frets map to Cross, Circle, Triangle, Square and L1. Use the strum bar for up and down, Options to pause and P1 (R3) or touchpad click for Star Power. This path combines both fret banks and has no analog whammy or tilt. After a successful registration, let **Saved guitar** count down. Press **Circle** there to use a DualSense for this session.
+
+### Reconnecting a button-mapped guitar
+
+In v1.1.2-rc1, saving **PS5 buttons** also stores the local player number and the standard or special port in the launching user’s `guitar.cfg`. The game can then find that player even if sign-in order changes. If a DualSense replaces the guitar on that same port, the game can receive identical button data. Use **Circle** at launch to keep regular DualSense controls.
+
+A v1.1.1 file has no player assignment. With just the launch user’s pad connected and no active USB guitar, the game uses the existing setting without rewriting the file. If it cannot choose a single controller, press **Triangle** and register once. With a saved player assignment, the game can keep listening on that player’s open port even if the guitar wakes after the countdown. A disconnect during play clears the held controls. Reconnect to the same player and release all controls to resume.
+
+For the [Logitech Xbox 360 wireless guitar in issue #3](https://github.com/gangouskhan/GHWoR-PS5/issues/3), keep OmniPad CE running. The test build uses the mapped PS5 buttons for frets and up/down for physical strums. Direct input from the Xbox 360 wireless receiver remains unsupported. Check `guitar-reconnect.log` for `PS5 buttons auto restore` and `selected source=... method=PS5 buttons`, then verify strumming in a song.
+
+### Reader selection
 
 Automatic registration tries the saved USB method, then the remaining methods on that model if the preferred reader fails. A PlayStation receiver that is present but has no working USB reader can use a single verified PS5 guitar. A saved native instrument can also reconnect through a recognised PlayStation-style USB guitar. Switching between those interfaces uses default axis ranges for that session. Register again to calibrate and save the new method.
 

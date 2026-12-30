@@ -46,40 +46,56 @@ namespace {
 bool valid(const Config& c) {
   if (c.method < Method::usb || c.method > Method::buttons ||
       c.whammy_max < c.whammy_min + 80 || c.tilt_rest >= 120) return false;
+  if (c.button_user < 0 || c.button_user == 0xff ||
+      (c.button_user && c.method != Method::buttons) || (c.special_port && !c.button_user))
+    return false;
   if (c.native()) return !c.vid && !c.pid;
   if (c.method == Method::hid && is_xplorer(c.vid, c.pid)) return false;
   return guitar_name(c.vid, c.pid) != nullptr;
 }
 }  // namespace
 
-// Fixed versioned record. No USB address, user number, handle or runtime slot
-// is a persistent device identifier. Keep a failed write out of the live file.
+// Keep v1 for all existing readers. New button registrations need the local
+// PS5 player and port kind because login order, handles and slots can change.
+// This is a control preference, not a hardware ID. Never log the player ID.
 bool save(const std::filesystem::path& root, const Config& c) {
   if (!valid(c)) return false;
-  const uint8_t data[] = {'G','H','G',1, uint8_t(c.method), uint8_t(c.vid), uint8_t(c.vid >> 8),
+  const auto user = uint32_t(c.button_user);
+  const uint8_t data[] = {'G','H','G',uint8_t(user ? 2 : 1), uint8_t(c.method), uint8_t(c.vid), uint8_t(c.vid >> 8),
       uint8_t(c.pid), uint8_t(c.pid >> 8), c.whammy_min, c.whammy_max, c.tilt_rest,
-      uint8_t(c.bar), uint8_t(c.tilt), uint8_t(c.power)};
+      uint8_t(c.bar), uint8_t(c.tilt), uint8_t(c.power),
+      uint8_t(user), uint8_t(user >> 8), uint8_t(user >> 16), uint8_t(user >> 24), uint8_t(c.special_port)};
+  const size_t size = user ? sizeof(data) : 15;
   auto tmp = root / "guitar.cfg.tmp";
   auto target = root / "guitar.cfg";
   FILE* file = std::fopen(tmp.c_str(), "wb");
   if (!file) return false;
-  const bool written = std::fwrite(data, 1, sizeof(data), file) == sizeof(data);
+  const bool written = std::fwrite(data, 1, size, file) == size;
   if (!std::fclose(file) && written && !std::rename(tmp.c_str(), target.c_str())) return true;
   std::remove(tmp.c_str());
   return false;
 }
 
 Config load(const std::filesystem::path& root) {
-  uint8_t data[16]{};
+  uint8_t data[21]{};
   FILE* file = std::fopen((root / "guitar.cfg").c_str(), "rb");
   if (!file) return {};
   const auto size = std::fread(data, 1, sizeof(data), file);
-  const bool ok = size == 15 && std::feof(file) && !std::ferror(file);
+  const bool ok = std::feof(file) && !std::ferror(file);
   std::fclose(file);
-  if (!ok || std::memcmp(data, "GHG\1", 4) || data[12] > 1 || data[13] > 1 || data[14] > 1)
+  const bool v1 = size == 15 && data[3] == 1;
+  const bool v2 = size == 20 && data[3] == 2;
+  if (!ok || (!v1 && !v2) || std::memcmp(data, "GHG", 3) ||
+      data[12] > 1 || data[13] > 1 || data[14] > 1)
     return {};
   Config c{Method(data[4]), uint16_t(data[5] | (data[6] << 8)), uint16_t(data[7] | (data[8] << 8)),
            data[9], data[10], data[11], bool(data[12]), bool(data[13]), bool(data[14])};
+  if (v2) {
+    if (data[18] > 0x7f || data[19] > 1) return {};
+    c.button_user = data[15] | (data[16] << 8) | (data[17] << 16) | (data[18] << 24);
+    if (!c.button_user) return {};
+    c.special_port = data[19] != 0;
+  }
   return valid(c) ? c : Config{};
 }
 
@@ -109,10 +125,6 @@ bool add_instrument(const uint8_t* p, size_t length, GuitarState& s) {
     s.solo_frets = p[12];
   }
   return true;
-}
-
-bool confirm_buttons(const GuitarState& s) {
-  return (s.frets | s.solo_frets) == 17 && s.down && !s.up;
 }
 
 const char* instruction(Step step) {

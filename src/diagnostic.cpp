@@ -550,21 +550,18 @@ int gh::run_fret_test(gh::Video& video, const std::function<void(const char*)>& 
     bool connected = guitar.connected(), exit = false;
 #ifdef GH_NATIVE_APP
     pads.update(ms, primary);
-    for (int i = 0; i < gh::guitar::kPadSources; ++i) {
-      const auto& reader = pads.pad[i];
+    for (const auto& reader : pads.pad) {
       if (reader.connected && !reader.intercepted && reader.sample.start) exit = true;
-      if (i == chosen && (!reader.connected || connected)) chosen = -1;
-      if (chosen < 0 && !connected && reader.connected && !reader.intercepted &&
-          (reader.instrument || gh::guitar::confirm_buttons(reader.sample))) chosen = i;
     }
+    chosen = connected ? -1 : pads.preview(chosen);
     if (!connected && chosen >= 0) {
       const auto& reader = pads.pad[chosen];
       diagnostic.sample(ms, 0, 0, reader.sample);
-      diagnostic.name = "PlayStation guitar";
+      diagnostic.name = reader.instrument ? "PlayStation guitar" : "PS5 button preview";
       status = reader.instrument ? "Receiving via PS5 guitar" : "Receiving via PS5 buttons";
       connected = true;
-    } else if (!connected && guitar.access_denied()) {
-      status = "Try green + orange and strum down for PS5 buttons";
+    } else if (!connected && (guitar.access_denied() || !guitar.vendor())) {
+      status = "Play a fret or strum to preview PS5 buttons";
     }
 #else
     exit = pad.pressed(ms, 8);

@@ -14,7 +14,9 @@ ROOT = Path(__file__).resolve().parents[1]
 DEPS = ROOT / "dependencies"
 DIST = ROOT / "dist"
 THIRD = DEPS / "runtime/thirdparty"
-NAME = "GHWoR-PS5-v1.1.1-native.zip"
+# RecompStore includes prereleases matching GHWoR-PS5-v*-native.zip.
+# Use a separate filename for this manual test build.
+NAME = "GHWoR-PS5-Guitar-Reconnect-v1.1.2-rc1.zip"
 TITLE = "PPSA98683"
 APP_DIR = Path("data/homebrew") / TITLE
 ISO_DIR = Path("data/ghwor/isos")
@@ -64,8 +66,8 @@ def collect(folder):
             if not raw.startswith(BINARIES[str(relative)]) or bytes(ROOT) in raw:
                 raise ValueError(f"Incorrect native release input {source.name}")
             if relative == "eboot.bin":
-                if b"[GHWoR] v1.1.1 CPU initialization complete" not in raw:
-                    raise ValueError("Missing v1.1.1 CPU startup checkpoint in eboot.bin")
+                if b"[GHWoR] v1.1.2-rc1 CPU initialization complete" not in raw:
+                    raise ValueError("Missing v1.1.2-rc1 CPU startup checkpoint in eboot.bin")
                 if b"PS5 guest memory: registered all views in the reserved range" not in raw:
                     raise ValueError("Missing guest memory reservation fix in eboot.bin")
                 if b"PS5 Vulkan pipeline workers started" not in raw:
@@ -89,7 +91,7 @@ def collect(folder):
     meta = json.loads(param.read_text())
     if (meta["titleId"] != TITLE or meta["conceptId"] != TITLE[4:] or
             not re.fullmatch(r"UP9000-" + TITLE + r"_00-[A-Z0-9]{16}", meta["contentId"]) or
-            meta["contentVersion"] != "02.002.025" or
+            meta["contentVersion"] != "02.002.026" or
             not meta["localizedParameters"]["en-US"]["titleName"] or
             meta["applicationCategoryType"] != 0 or meta["downloadDataSize"] != 0):
         raise ValueError("Inconsistent title identity or storage metadata")

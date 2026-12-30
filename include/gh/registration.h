@@ -20,6 +20,10 @@ struct Config {
   uint8_t whammy_min = 0, whammy_max = 255;
   uint8_t tilt_rest = 0;
   bool bar = false, tilt = false, power = false;
+  // Only a completed PS5 buttons test can assign an ordinary pad. Zero
+  // denotes a v1 registration, which didn't record the local player.
+  int32_t button_user = 0;
+  bool special_port = false;
   bool native() const { return method == Method::buttons || method == Method::instrument; }
   void calibrate(GuitarState& state) const;
   UsbRoute usb_route() const;
@@ -33,7 +37,6 @@ GuitarState from_pad(uint32_t buttons);
 // Read only the known prefix of a parsed instrument sample. Ordinary pads,
 // drums, invalid samples and future layouts must never supply axis data.
 bool add_instrument(const uint8_t* bytes, size_t length, GuitarState& out);
-bool confirm_buttons(const GuitarState& sample);
 
 enum class Step : uint8_t { green, red, yellow, blue, orange, up, down, chord, bar, tilt, review };
 struct Check {

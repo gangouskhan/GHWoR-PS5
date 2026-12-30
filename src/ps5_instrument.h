@@ -58,6 +58,13 @@ struct Pad {
       handle = scePadOpen(id, kind, 0, nullptr);
       owned = handle >= 0;
     }
+    // During gameplay only the saved port is open here. A special port
+    // that resolves to the user's regular pad must not consume that pad.
+    if (handle >= 0 && kind == kInstrumentPort && handle == scePadGetHandle(id, kStandardPort, 0)) {
+      owned = false;
+      close();
+      return;
+    }
     if (handle >= 0) user = id;
   }
 
@@ -119,6 +126,20 @@ struct Pads {
   ~Pads() {
     for (auto& p : pad) p.close();
     if (service_rc == 0) sceUserServiceTerminate();
+  }
+  // Fret Test is a preview only. Prefer a verified instrument, otherwise
+  // show the controller being played. Ignore the held Triangle used to enter.
+  int preview(int previous) const {
+    int active = -1;
+    for (int i = 0; i < kPadSources; ++i) {
+      const auto& p = pad[i];
+      if (!p.connected || p.intercepted) continue;
+      if (p.instrument) return i;
+      if (i == previous && active < 0) active = i;
+      const auto edge = from_pad(p.edges);
+      if (edge.frets || edge.up || edge.down) active = i;
+    }
+    return active;
   }
   void update(uint64_t ms, int initial, bool check_class = true) {
     if (init_rc < 0) return;

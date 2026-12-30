@@ -6,6 +6,8 @@ An unofficial native PS5 homebrew port of [Gustavo Garcia and the GHWoR team's U
 
 **[Download v1.1.1 for PS5](https://github.com/gangouskhan/GHWoR-PS5/releases/download/v1.1.1/GHWoR-PS5-v1.1.1-native.zip)** · [Release notes](https://github.com/gangouskhan/GHWoR-PS5/releases/tag/v1.1.1) · [RecompStore](https://recompstore.com/game/PPSA98683) · [Installation guide](docs/console.md)
 
+**[Guitar Reconnect v1.1.2-rc1](https://github.com/gangouskhan/GHWoR-PS5/releases/tag/v1.1.2-rc1)** is a manual test download. The guitar instructions below cover automatic reconnect in RC1. RecompStore users stay on v1.1.1, which still asks for confirmation at launch.
+
 **New in v1.1.1** — Register a guitar from the game tile. Each PS5 user can save a preferred reader and calibration. The game tries other compatible readers if the first fails. This update also reduces work on the rendering thread during songs and processes eligible disc imports in parallel. Rhythm mode keeps FSR 1 at 2×. [Reading the song report](docs/video.md#reading-the-song-report)
 
 > [!IMPORTANT]
@@ -18,19 +20,21 @@ An unofficial native PS5 homebrew port of [Gustavo Garcia and the GHWoR team's U
 
 ## Register a guitar
 
-**Guitar Setup** runs entirely from the game tile. Players updating from v1.1.0 can register a guitar after Disc Setup. If you already registered a guitar in a v1.1.1 test build, your settings carry over.
+**Guitar Setup** runs from the game tile. Players updating from v1.1.0 can register a guitar after Disc Setup. If you already saved **PS5 buttons** in v1.1.1, launch with just the guitar connected to your PS5 user. If several controllers are connected, register the guitar once in this build so the game can remember which player to use.
 
 The app tries the saved input method first for a matching USB guitar. If it fails to open or stops delivering valid input, the app tries the remaining compatible methods, including **USB FS** and **USBD**. A working fallback applies to this session. Register again to change the saved preference.
 
 **Multi-platform Les Paul** — Set the slider to **P3** and the mode dial to **1** before connecting. Try a wired USB data cable first. To test the paired 2.4 GHz receiver too, save a copy of the wired log, close the game and repeat registration with only the receiver connected. Label each log with its connection. The app calls this input **Guitar Hero P3** because several guitars and adapters share USB ID `12ba:0100`.
 
 1. Keep a DualSense handy. Connect one guitar. For a PlayStation RIFFMASTER, CRKD Gibson SG or Kramer, start in **PS5 mode** with the paired receiver or a supported wired data cable. Power on and choose a PS5 user if asked. For the wired Xbox 360 Xplorer, plug it directly into the console.
-2. Launch the game. **After Disc Setup and the profile screen**, press **Triangle** at **Connect a guitar** or **Confirm your guitar**. For DualSense play, press **Cross** or let the countdown finish. The earlier Fret Test is optional and cannot save a registration.
+2. Launch the game. **After Disc Setup and the profile screen**, press **Triangle** at **Connect a guitar** or **Saved guitar**. The earlier Fret Test is optional and cannot save a registration.
 3. Press and release **green, red, yellow, blue, orange** in order on the same guitar. Strum up, then down. Hold **green + red**, strum down and release.
 4. Push and release the whammy bar, then raise and lower the neck. Tap **Options** to skip an unavailable motion. **PS5 buttons** mode skips these checks because it receives only button presses.
 5. At **Review controls**, try the guitar’s pause and Star Power buttons. On the multi-platform Les Paul, tap **Start**, release it, then tap **Select**. Note whether **Pause** and **Star button** each change to **OK**. Press **Cross** on the DualSense to save and play, or **Triangle** to retry. Release all buttons. Try the guitar in **Quickplay+**.
 
-The app saves one preferred input method and calibration in `guitar.cfg` under the launching PS5 user’s profile. To change it, press **Triangle** again at the controls prompt on a later launch. In **PS5 buttons** mode, hold **green + orange** and strum down at **Confirm your guitar** on each launch or after reconnecting. Press **Circle** at this prompt for DualSense play.
+The app saves the input method and calibration in `guitar.cfg` under the launching PS5 user’s profile. In **PS5 buttons** mode, the guitar will reconnect automatically. Turn it on for the same local player, leave the controls released and let the **Saved guitar** countdown finish. If the guitar disconnects in a song, reconnect it to the same player and release the controls before playing again.
+
+**To use a DualSense instead**, press **Circle** at **Saved guitar**. This applies for one launch. A DualSense on the same player and port can look identical to a button-mapped guitar. Press **Triangle** to change the saved registration.
 
 ### Share your guitar log on GitHub
 

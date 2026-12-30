@@ -67,7 +67,7 @@ struct Session {
   std::unique_ptr<UsbGuitar> usb;
   int selected = -1, pad_user = -1;
   uint16_t receiver = 0;
-  bool connected = false, reconnect = false, await_release = false;
+  bool connected = false, reconnect = false, await_release = false, allow_buttons = false;
   uint64_t retry = 0;
   Report report;
   void clear() {
@@ -77,7 +77,7 @@ struct Session {
     report.close();
     selected = pad_user = -1;
     receiver = 0;
-    connected = reconnect = await_release = false;
+    connected = reconnect = await_release = allow_buttons = false;
     retry = 0;
     config = {};
   }
@@ -298,8 +298,24 @@ struct Discovery {
     }
   }
 
-  int resume(const Config& cfg, const UsbGuitar& reader) const {
+  int resume(const Config& cfg, const UsbGuitar& reader, const Pads& pads, int owner) const {
     const auto& usb = inputs[usb_index];
+    if (cfg.method == Method::buttons) {
+      // v1.1.1 stored the method but not the player. Only infer it for a
+      // single pad belonging to the launch user. Never guess between users.
+      if (!cfg.button_user && (users != 1 || pads.users_rc < 0 || usb.connected)) return -1;
+      for (int i = 0; i < usb_index; ++i) {
+        const auto& p = pads.pad[i];
+        if (cfg.button_user) {
+          // A signed-in player can have an open port before a wireless
+          // controller starts reporting. Retain that exact port for gameplay.
+          if (p.user == cfg.button_user && (p.port == kInstrumentPort) == cfg.special_port) return i;
+        } else if (p.connected && !p.intercepted && p.user == owner) {
+          return i;
+        }
+      }
+      return -1;
+    }
     if (!cfg.native()) {
       if (usb.connected)
         return usb.vid == cfg.vid && usb.pid == cfg.pid ? usb_index : -1;
@@ -312,15 +328,13 @@ struct Discovery {
     int instrument = -1;
     for (int i = 0; i < usb_index; ++i) {
       const auto& c = inputs[i];
-      if (!c.connected) continue;
-      if (cfg.native() && confirm_buttons(c.check.state)) return i;
-      if (cfg.method != Method::buttons && c.method == Method::instrument)
+      if (!c.connected || pads.pad[i].intercepted) continue;
+      if (c.method == Method::instrument)
         instrument = instrument == -1 ? i : -2;
     }
-    // A native config has no USB ID. Only use a recognised PlayStation
-    // guitar, keeping the button-only confirmation requirement intact.
-    if (cfg.native() && instrument == -1 && usb.connected && !is_xplorer(usb.vid, usb.pid) &&
-        (cfg.method == Method::instrument || confirm_buttons(usb.check.state)))
+    // A saved instrument must still supply a verified guitar report.
+    if (cfg.method == Method::instrument && instrument == -1 && usb.connected &&
+        !is_xplorer(usb.vid, usb.pid))
       return usb_index;
     return instrument >= 0 ? instrument : -1;
   }
@@ -348,9 +362,12 @@ struct Discovery {
   }
 };
 
-void bind(Session& s, Discovery& detection, int source, Config config) {
+void bind(Session& s, Discovery& detection, int source, Config config, bool waiting = false) {
   s.usb->collect_hints(false);
   auto& selected = detection.inputs[source];
+  // A saved button route can temporarily gain full instrument reports.
+  // Keep the original permission to accept buttons on that same port.
+  s.allow_buttons = config.method == Method::buttons;
   const bool switching = config.native() != (source != usb_index);
   if (switching) {
     // Axis ranges can differ between APIs. Keep the saved file untouched
@@ -359,9 +376,10 @@ void bind(Session& s, Discovery& detection, int source, Config config) {
     config.vid = selected.vid;
     config.pid = selected.pid;
   }
-  config.method = selected.method;
+  if (!waiting) config.method = selected.method;
   s.config = config;
   s.selected = source;
+  s.reconnect = waiting;
   s.await_release = source != usb_index;
   int pad_index = source;
   if (source == usb_index) {
@@ -377,7 +395,7 @@ void bind(Session& s, Discovery& detection, int source, Config config) {
       }
     }
   } else {
-    if (s.usb->vendor() && !is_xplorer(s.usb->vendor(), s.usb->product()) &&
+    if (!waiting && s.usb->vendor() && !is_xplorer(s.usb->vendor(), s.usb->product()) &&
         (switching || s.usb->access_denied() || detection.inputs[usb_index].check.playable()))
       s.receiver = s.usb->detected_location();
     s.usb.reset();
@@ -420,36 +438,48 @@ bool registered_pad() noexcept { return current().selected >= 0 && current().sel
 uint16_t paired_receiver() noexcept { return current().receiver; }
 
 bool read_pad(GuitarState& sample) noexcept {
+  sample = {};
   auto& s = current();
   if (!registered_pad()) return false;
   auto& pad = s.pads->pad[s.selected];
   const uint64_t now = now_ms();
-  if (s.retry) {
-    if (now < s.retry) return false;
+  if (s.retry && now >= s.retry) {
     s.retry = 0;
     pad.close();
     pad.open(s.pad_user, pad.port);
+  } else if (s.retry && (pad.handle < 0 || pad.read_rc < 0)) {
+    return false;
   }
   const auto gen = pad.generation;
-  if (!pad.read(now) || pad.generation != gen) {
-    if (pad.read_rc < 0 || pad.handle < 0) s.retry = now + 1000;
+  const bool was_connected = pad.connected;
+  if (!pad.read(now) || (was_connected && pad.generation != gen)) {
+    // Some adapters leave an old handle returning success with connected=0.
+    // Keep polling for a quick return and refresh that handle once a second.
+    if (!s.retry && !pad.connected) s.retry = now + 1000;
     if (!s.reconnect) s.report.line("gameplay pad disconnected rc=%d", pad.read_rc);
     s.connected = false;
     s.reconnect = true;
     return false;
   }
-  if (s.reconnect && !pad.instrument && !confirm_buttons(pad.sample)) return false;
-  if (s.reconnect) s.await_release = true;
+  s.retry = 0;
+  if (pad.intercepted) {
+    s.await_release = true;
+    return true;
+  }
+  if (s.reconnect && !s.allow_buttons && !pad.instrument) return false;
+  if (s.reconnect) {
+    s.config.method = pad.instrument ? Method::instrument : Method::buttons;
+    s.report.line("gameplay pad reconnected method=%s", method_name(s.config.method));
+    s.await_release = true;
+  }
   s.reconnect = false;
-  // The save press and reconnect chord belong to setup. Wait for release
-  // before allowing the first note or menu press through.
+  // A held control at handoff or reconnection must not play a note or
+  // navigate a menu. A neutral report arms the next press automatically.
   if (s.await_release) {
-    s.await_release = pad.intercepted || pad.sample.frets || pad.sample.solo_frets ||
-                      pad.sample.down || pad.sample.up || pad.sample.start;
-    if (s.await_release) {
-      sample = {};
-      return true;
-    }
+    s.await_release = pad.sample.frets || pad.sample.solo_frets ||
+                      pad.sample.down || pad.sample.up || pad.sample.left || pad.sample.right ||
+                      pad.sample.start || pad.sample.back || pad.sample.p1;
+    if (s.await_release) return true;
   }
   if (!s.connected) {
     s.report.line("gameplay pad receiving instrument=%d", int(pad.instrument));
@@ -500,7 +530,8 @@ void setup(InstallScreen& screen, const Profile& profile) {
   Discovery detection;
   bool registering = false;
   unsigned last_progress = 0;
-  uint64_t deadline = now_ms() + (first ? 10000 : cfg.method == Method::buttons ? 7000 : 2700);
+  const bool button_mode = cfg.method == Method::buttons;
+  uint64_t deadline = now_ms() + (first ? 10000 : button_mode ? 4000 : 2700);
   uint64_t hold = 0;
   uint64_t next_frame = 0;
   const auto mark_offered = [&] {
@@ -526,10 +557,14 @@ void setup(InstallScreen& screen, const Profile& profile) {
     if (registering || saved) detection.read(pads, *s.usb, s.report, now);
 
     if (!registering) {
-      const bool check_buttons = cfg.method == Method::buttons;
-      const int restored = saved ? detection.resume(cfg, *s.usb) : -1;
-      const bool confirm = restored >= 0 && confirm_buttons(detection.inputs[restored].check.state);
-      if (buttons & triangle) {
+      const int restored = saved ? detection.resume(cfg, *s.usb, pads, profile.user) : -1;
+      const bool waiting = button_mode && restored >= 0 &&
+                           (!pads.pad[restored].connected || pads.pad[restored].intercepted);
+      if (button_mode && (edges & circle)) {
+        s.report.line("DualSense selected for this session, saved settings retained");
+        s.clear();
+        return;
+      } else if (buttons & triangle) {
         mark_offered();
         registering = true;
         detection = {};
@@ -539,30 +574,53 @@ void setup(InstallScreen& screen, const Profile& profile) {
                       pads.service_rc, pads.init_rc, pads.users_rc, method_name(cfg.method));
         deadline = now + 120000;
         next_frame = 0;
-      } else if (now >= deadline || (edges & (check_buttons ? circle : cross)) || confirm) {
+      } else if (now >= deadline || ((edges & cross) && (!button_mode || restored >= 0))) {
         mark_offered();
         if (restored >= 0) {
           detection.summarize(s.report);
           const auto actual = detection.inputs[restored].method;
-          if (actual == cfg.method) s.report.line("saved reader confirmed");
+          if (waiting) s.report.line("waiting for saved PS5 buttons port=%d", pads.pad[restored].port);
+          else if (button_mode)
+            s.report.line("PS5 buttons auto restore=%s port=%d",
+                          cfg.button_user ? "saved player" : "single legacy pad", pads.pad[restored].port);
+          else if (actual == cfg.method) s.report.line("saved reader confirmed");
           else s.report.line("reader fallback preferred=%s selected=%s saved settings retained",
                              method_name(cfg.method), method_name(actual));
-          bind(s, detection, restored, cfg);
+          bind(s, detection, restored, cfg, waiting);
         } else {
+          if (button_mode)
+            s.report.line("PS5 buttons unmatched binding=%s pads=%u",
+                          cfg.button_user ? "saved player" : "legacy", detection.users);
           s.report.line("saved reader unavailable, normal gamepad and USB search remain active");
           s.clear();
         }
         return;
       } else if (now >= next_frame) {
         char message[128];
-        std::snprintf(message, sizeof(message), "%s  /  Play in %u seconds",
-            restored >= 0 ? "Guitar ready" : saved ? "Checking saved guitar" : "DualSense ready",
-            unsigned((deadline - now + 999) / 1000));
-        screen.instrument(panel("Player controls", check_buttons ? "Confirm your guitar" : "Connect a guitar",
-            check_buttons ? "Hold green and orange together, then strum down on your guitar."
-                          : "Connect your cable or receiver. Turn on the guitar and choose a PS5 user if asked.",
-            message, check_buttons ? "Triangle   Register again      Circle   Continue with DualSense" :
-            "Triangle   Register guitar      Cross   Continue to game\nYou can register again here on any launch."));
+        const unsigned seconds = unsigned((deadline - now + 999) / 1000);
+        const char* status = saved ? "Checking saved guitar" : "DualSense ready";
+        if (waiting) status = "Waiting for guitar";
+        else if (restored >= 0) status = button_mode ? "PS5 buttons ready" : "Guitar ready";
+        std::snprintf(message, sizeof(message), "%s  /  Play in %u second%s",
+                      status, seconds, seconds == 1 ? "" : "s");
+        const char* detail = "Connect your cable or receiver. Turn on the guitar and choose a PS5 user if asked.";
+        const char* commands = "Triangle   Register guitar      Cross   Continue to game\n"
+                               "You can register again here on any launch.";
+        if (button_mode) {
+          commands = restored >= 0 ? "Triangle   Register again     Circle   DualSense     Cross   Play" :
+                                     "Triangle   Register again     Circle   DualSense";
+          if (waiting)
+            detail = "Turn on the guitar for the saved player.\nThe game will keep checking as you play.";
+          else if (restored >= 0)
+            detail = "Guitar controls will start automatically.\nPress Circle to use DualSense instead.";
+          else if (!cfg.button_user && detection.users > 1)
+            detail = "Several controllers are connected.\nRegister once to save the guitar player.";
+          else
+            detail = "Turn on your guitar and choose the same\nPS5 user you used for registration.";
+        }
+        screen.instrument(panel("Player controls", button_mode ? "Saved guitar" : "Connect a guitar",
+            detail, message, commands, button_mode && restored >= 0 && !waiting ?
+            &detection.inputs[restored].check : nullptr));
         next_frame = now + 150;
       }
     } else {
@@ -602,7 +660,11 @@ void setup(InstallScreen& screen, const Profile& profile) {
       }
       if (review && (edges & cross) && !hold) {
         detection.summarize(s.report);
-        const auto result = check->settings(c->method, c->vid, c->pid);
+        auto result = check->settings(c->method, c->vid, c->pid);
+        if (result.method == Method::buttons) {
+          result.button_user = c->user;
+          result.special_port = pads.pad[best].port == kInstrumentPort;
+        }
         const bool stored = save(profile.root, result);
         s.report.line("config saved=%d", int(stored));
         bind(s, detection, best, result);

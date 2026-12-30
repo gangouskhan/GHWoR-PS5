@@ -4,6 +4,7 @@
 #include "gh/live_guitar.h"
 #include "gh/install_screen.h"
 #include "gh/profile.h"
+#include "../src/ps5_instrument.h"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -27,9 +28,12 @@ namespace fs = std::filesystem;
 namespace {
 uint64_t clock_us = 1000000;
 int services = 0, open_handles = 0;
-constexpr int primary = 123456712, secondary = 123456713;
+constexpr int primary = 123456712, secondary = 123456713, other = 123456714;
+enum class Layout { normal, owner_only, swapped, replacement, guest_only };
+Layout layout = Layout::normal;
+int owner_handle = 20;
 enum class Mode { buttons, instrument, special, usb, xbox, cancelled, different, idle, reconnect,
-                  quick, skip, timeout, p3, p3resume, p3denied, p3short };
+                  dualsense, skip, timeout, p3, p3resume, p3denied, p3short };
 Mode mode;
 bool p3() {
   return mode == Mode::p3 || mode == Mode::p3resume || mode == Mode::p3denied || mode == Mode::p3short;
@@ -44,11 +48,7 @@ bool between(int a, int b) { return ms() >= a && ms() < b; }
 uint32_t action() {
   if (gameplay) return gameplay_buttons;
   if (mode == Mode::reconnect || mode == Mode::idle || mode == Mode::p3resume) return 0;
-  if (mode == Mode::quick) {
-    if (between(100,150)) return 0x4000;  // green alone must not dismiss the prompt
-    if (between(150,200)) return 0x4400;
-    return between(200,330) ? 0x4440 : 0;
-  }
+  if (mode == Mode::dualsense) return 0;
   if (mode == Mode::cancelled || mode == Mode::skip || mode == Mode::timeout) return 0;
   constexpr unsigned sequence[] = {0x4000,0x2000,0x1000,0x8000,0x400,0x10,0x40,0x6040};
   if (between(400,1200) && ms()%100 < 55) return sequence[(ms()-400)/100];
@@ -58,7 +58,8 @@ uint32_t action() {
 }
 uint32_t owner_buttons() {
   if (gameplay) return 0;
-  if (mode == Mode::idle || mode == Mode::quick || mode == Mode::reconnect || mode == Mode::p3resume) return 0;
+  if (mode == Mode::idle || mode == Mode::reconnect || mode == Mode::p3resume) return 0;
+  if (mode == Mode::dualsense) return between(100,180) ? 0x2000 : 0;
   if (mode == Mode::skip) return between(100,180) ? 0x4000 : 0;
   if (between(100,200)) return 0x1000;
   if (mode == Mode::different && between(500,560)) return 0x2000;
@@ -80,14 +81,16 @@ int sceUserServiceInitialize(const void*) { ++services; return 0; }
 int sceUserServiceTerminate() { --services; return 0; }
 int sceUserServiceGetLoginUserIdList(void* data) {
   auto* u = static_cast<int*>(data);
-  u[0] = primary; u[1] = secondary;
+  u[0] = primary;
+  if (layout != Layout::owner_only) u[1] = layout == Layout::replacement ? other : secondary;
+  if (layout == Layout::swapped) std::swap(u[0], u[1]);
   return 0;
 }
 int scePadInit() { return 0; }
 int scePadGetHandle(int id, int type, int) {
   if (type == 2) return mode == Mode::different && id == primary ? 20 : -1;
   assert(type == 0);
-  return id == primary ? 20 : -1;
+  return id == primary ? owner_handle : -1;
 }
 int scePadOpen(int id, int type, int, const void*) {
   if (type == 2) {
@@ -96,7 +99,7 @@ int scePadOpen(int id, int type, int, const void*) {
     return 22;
   }
   assert(type == 0);
-  assert(id == secondary);
+  assert(id == secondary || id == other);
   ++open_handles;
   return 21;
 }
@@ -107,11 +110,14 @@ int scePadClose(int handle) {
 }
 int scePadReadState(int handle, void* raw) {
   auto* d = static_cast<uint32_t*>(raw);
-  const bool guitar = handle == (special_port ? 22 : 21);
-  d[0x4c/4] = (guitar && unplugged) ? 0 : 1;
+  const bool single = layout == Layout::owner_only;
+  const bool guitar = handle == (special_port ? 22 : single ? owner_handle : 21);
+  d[0x4c/4] = (guitar && unplugged) || (handle == 20 && (owner_handle != 20 ||
+                layout == Layout::guest_only)) ? 0 : 1;
   d[0x68/4] = generation;
   d[0x50/4] = uint32_t(clock_us);
-  d[0] = handle == 20 ? owner_buttons() : (mode == Mode::xbox || p3() || !guitar ? 0 : action());
+  d[0] = handle == owner_handle ? owner_buttons() : 0;
+  if (guitar && mode != Mode::xbox && !p3()) d[0] |= action();
   if (handle == 21 && mode == Mode::different && between(500,560)) d[0] = 0;
   if (guitar && overlay) d[0] |= 0x80000000u;
   return 0;
@@ -121,6 +127,7 @@ int scePadDeviceClassGetExtendedInformation(int h, void* raw) {
   return 0;
 }
 int scePadDeviceClassParseData(int h, const void* raw, void* info) {
+  if (layout == Layout::owner_only) return 0;  // class 0, valid_guitar=0
   if (h != (special_port ? 22 : 21) || !pad_as_guitar) return -1;
   auto* d = static_cast<uint8_t*>(info);
   d[0] = d[4] = 1;
@@ -153,6 +160,10 @@ UsbGuitar::~UsbGuitar() = default;
 UsbRoute UsbGuitar::route() const noexcept { return UsbRoute::fs; }
 bool UsbGuitar::poll(UsbReport& out, std::span<const uint16_t> claimed) noexcept {
   out = {};
+  if (layout == Layout::owner_only) {
+    std::strcpy(status_, "No supported USB guitar");
+    return false;
+  }
   const bool xbox = mode == Mode::xbox;
   detected_vid_ = p3() ? 0x12ba : xbox ? 0x1430 : 0x0e6f;
   detected_pid_ = p3() ? 0x0100 : xbox ? 0x4748 : 0x0249;
@@ -227,12 +238,14 @@ void run_driver() {
   auto caps = driver.GetDeviceCapabilities(id);
   assert(caps && caps->subtype == (mode == Mode::xbox ? 7 : 6));
   auto state = driver.GetDeviceState(id);
-  assert(state && state->buttons == (kPadA | kPadLeftShoulder | kPadDPadDown));
+  const auto expected = gameplay_buttons == 0x6040 ? kPadA | kPadB | kPadDPadDown :
+                                                    kPadA | kPadLeftShoulder | kPadDPadDown;
+  assert(state && state->buttons == expected);
   driver.Shutdown();
 }
 #endif
 
-void run(gh::Profile profile, Mode scenario, bool special) {
+void run(gh::Profile profile, Mode scenario, bool special, bool expect_owner = false) {
   assert(!services && !open_handles && !gh_guitar_user(primary) && !gh_guitar_user(secondary));
   clock_us = 1000000;
   gameplay = offered = reviewed = saved_panel = false;
@@ -244,7 +257,7 @@ void run(gh::Profile profile, Mode scenario, bool special) {
   assert(screen.open());
   setup(screen, profile);
   assert(offered);
-  assert(!gh_guitar_user(primary));
+  assert(gh_guitar_user(primary) == expect_owner);
   gameplay = true;
 }
 
@@ -285,11 +298,11 @@ int main() {
       assert(!read_pad(sample));
       unplugged = false;
       gameplay_buttons = 0x1000;
-      assert(read_pad(sample) == pad_as_guitar);
-      gameplay_buttons = 0x4440;
       assert(read_pad(sample) && !sample.frets);
       gameplay_buttons = 0;
       assert(read_pad(sample));
+      gameplay_buttons = 0x2010;
+      assert(read_pad(sample) && sample.frets == 2 && sample.up);
     }
     gameplay_buttons = 0x4440;
 #ifdef GH_REGISTERED_TEST
@@ -325,11 +338,41 @@ int main() {
       assert(log.find("direct=13") != std::string::npos);
       assert(log.find("gameplay pad receiving") != std::string::npos);
       run(p, Mode::idle, false);
-      assert(!registered_pad() && !gh_guitar_user(secondary));
-      run(p, m == Mode::buttons ? Mode::quick : Mode::reconnect, m == Mode::instrument || m == Mode::special);
+      assert(registered_pad() == (m == Mode::buttons) && gh_guitar_user(secondary) == registered_pad());
+      release();
+      if (m == Mode::buttons) {
+        assert(config.button_user == secondary && !config.special_port);
+        run(p, Mode::reconnect, true);
+        assert(registered_pad() && gh_guitar_user(secondary));
+        unplugged = true;
+        gh::GuitarState input;
+        assert(!read_pad(input));
+        unplugged = pad_as_guitar = false;
+        gameplay_buttons = 0;
+        assert(read_pad(input));
+        gameplay_buttons = 0x8040;
+        assert(read_pad(input) && input.frets == 8 && input.down);
+        release();
+        layout = Layout::replacement;
+        run(p, Mode::idle, false);
+        assert(!registered_pad() && !gh_guitar_user(other));
+        layout = Layout::swapped;
+      }
+      run(p, Mode::reconnect, m == Mode::instrument || m == Mode::special);
       assert(registered_pad() && !reviewed && !saved_panel);
+      assert(gh_guitar_user(secondary) == (m != Mode::special));
+      if (m != Mode::buttons) {
+        // A verified instrument alone cannot opt in to ordinary pads.
+        gh::GuitarState input;
+        unplugged = true;
+        assert(!read_pad(input));
+        unplugged = pad_as_guitar = false;
+        gameplay_buttons = 0;
+        assert(!read_pad(input));
+      }
       assert(log == file("guitar-registration.log"));
       release();
+      layout = Layout::normal;
     }
     assert(!services && !open_handles);
   }
@@ -366,6 +409,120 @@ int main() {
   run(p, Mode::p3resume, false);
   assert(!registered_usb() && !registered_pad());
   release();
+  // Issue #3. An existing v1.1.1 registration, a single standard pad
+  // (class 0, parse_rc 0) and no supported USB device. Launch with no input.
+  const auto legacy = file("settings/guitar.cfg");
+  assert(legacy.size() == 15 && legacy.substr(0, 4) == "GHG\1");
+  run(p, Mode::idle, false);
+  assert(!registered_pad());  // No way to identify one of two ordinary pads.
+  layout = Layout::guest_only;
+  run(p, Mode::idle, false);
+  assert(!registered_pad());  // Never take a different user's pad on a guess.
+  layout = Layout::owner_only;
+  run(p, Mode::idle, false, true);
+  assert(registered_pad() && !registered_usb() && ms() == 4000 && !reviewed && !saved_panel);
+  assert(file("settings/guitar.cfg") == legacy);
+  auto reconnect = file("guitar-reconnect.log");
+  assert(reconnect.find("USB 0000:0000 No supported USB guitar") != std::string::npos);
+  assert(reconnect.find("auto restore=single legacy pad") != std::string::npos);
+  assert(reconnect.find("selected source=0 method=PS5 buttons") != std::string::npos);
+  gh::GuitarState sample;
+  gameplay_buttons = 0;
+  assert(read_pad(sample));
+  gameplay_buttons = 0x6040;  // Ordinary green + red chord and a real strum.
+  assert(read_pad(sample) && sample.frets == 3 && sample.down);
+  owner_handle = 23;  // Old handle still returns success with connected=0.
+  assert(!read_pad(sample) && !sample.frets && !sample.down);
+  clock_us += 1000000;
+  assert(read_pad(sample) && !sample.frets && !sample.down);
+  gameplay_buttons = 0;
+  assert(read_pad(sample));
+  ++generation;  // A replacement pad can also reuse a handle.
+  assert(!read_pad(sample));
+  assert(read_pad(sample));
+  gameplay_buttons = 0x6040;
+#ifdef GH_REGISTERED_TEST
+  run_driver();  // One guitar, subtype 6, chord and strum preserved in ReXGlue.
+#else
+  assert(read_pad(sample) && sample.frets == 3 && sample.down);
+  release();
+#endif
+  owner_handle = 20;
+  run(p, Mode::dualsense, false);
+  assert(!registered_pad() && !registered_usb() && ms() < 200);
+  assert(file("settings/guitar.cfg") == legacy);
+  assert(file("guitar-reconnect.log").find("DualSense selected") != std::string::npos);
+  run(p, Mode::buttons, false, true);
+  assert(reviewed && saved_panel && load(p.root).button_user == primary);
+  release();
+  const auto bound = file("settings/guitar.cfg");
+  assert(bound.size() == 20 && bound.substr(0, 4) == "GHG\2");
+  // A paired wireless controller can wake after the controls screen.
+  // Only a previously assigned player and port may remain pending.
+  unplugged = true;
+  run(p, Mode::idle, false, true);
+  assert(registered_pad() && !read_pad(sample));
+  assert(file("guitar-reconnect.log").find("waiting for saved PS5 buttons") != std::string::npos);
+  unplugged = false;
+  gameplay_buttons = 0;
+  assert(read_pad(sample));
+  gameplay_buttons = 0x4010;
+  assert(read_pad(sample) && sample.frets == 1 && sample.up);
+  assert(file("guitar-reconnect.log").find("gameplay pad reconnected method=PS5 buttons") != std::string::npos);
+  release();
+  overlay = true;
+  run(p, Mode::idle, false, true);
+  assert(read_pad(sample) && !sample.frets && !sample.up);
+  overlay = false;
+  assert(read_pad(sample) && !sample.frets && !sample.up);
+  gameplay_buttons = 0;
+  assert(read_pad(sample));
+  release();
+  layout = Layout::swapped;
+  run(p, Mode::idle, false, true);
+  assert(registered_pad() && !gh_guitar_user(secondary));
+  reconnect = file("guitar-reconnect.log");
+  assert(reconnect.find("auto restore=saved player") != std::string::npos);
+  assert(reconnect.find("selected source=1 method=PS5 buttons") != std::string::npos);
+  assert(reconnect.find("12345671") == std::string::npos);
+  release();
+  layout = Layout::normal;
+  run(p, Mode::special, false);
+  assert(registered_pad() && load(p.root).special_port && !gh_guitar_user(secondary));
+  release();
+  run(p, Mode::idle, false);
+  assert(registered_pad() && !gh_guitar_user(secondary));
+  release();
+  special_port = false;
+  run(p, Mode::idle, false);
+  assert(!registered_pad());  // A standard pad cannot replace the special port.
+  for (auto bad : {bound.substr(0, 15), bound + "x", bound.substr(0, 15) + std::string(5, '\0'),
+                   bound.substr(0, 19) + "\2", bound.substr(0, 4) + "\5" + bound.substr(5)}) {
+    std::ofstream("settings/guitar.cfg", std::ios::binary) << bad;
+    assert(load(p.root).method == Method::none);
+  }
+  layout = Layout::owner_only;
+  run(p, Mode::idle, false);
+  assert(!registered_pad() && !registered_usb());
+  layout = Layout::normal;
+  {
+    Pads pads;
+    auto& a = pads.pad[0];
+    auto& b = pads.pad[1];
+    a.connected = b.connected = true;
+    a.buttons = 0x1000;  // Triangle held when Fret Test opens.
+    assert(pads.preview(-1) == -1);
+    b.edges = 0x40;
+    assert(pads.preview(-1) == 1);
+    b.edges = 0;
+    assert(pads.preview(1) == 1);
+    a.edges = 0x4000;
+    assert(pads.preview(1) == 0);
+    b.instrument = true;
+    assert(pads.preview(0) == 1);
+    b.intercepted = true;
+    assert(pads.preview(1) == 0);
+  }
   assert(save(p.root, original));
   const auto existing = file("settings/guitar.cfg");
   for (auto m : {Mode::p3denied, Mode::p3short}) {

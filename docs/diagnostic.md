@@ -18,7 +18,7 @@ The Xplorer can receive through the direct endpoint, **USB FS** or **USBD**. If 
 
 ## Try a PlayStation guitar
 
-If USB input is unavailable, the game tile also checks for a PS5 guitar. To try the standard PS5 button mapping, hold **green + orange** and strum down. In **PS5 buttons** mode, test the five frets, strum bar, Options and P1 or touchpad click. The separate solo bank and analog readings below require full guitar data.
+If USB input is unavailable, the game tile also checks for a PS5 guitar. Release Triangle, then play any fret or strum to open **PS5 button preview**. This shows ordinary controller input and leaves the saved guitar settings alone. In **PS5 buttons** mode, test the five frets, strum bar, Options and P1 or touchpad click. The separate solo bank and analog readings below require full guitar data.
 
 1. Plug in a [supported guitar or receiver](guitars.md), select its PlayStation
    mode and power on the guitar. The top right should show the model and

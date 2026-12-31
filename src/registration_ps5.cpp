@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstring>
 #include <memory>
+#include <string_view>
 
 namespace gh::guitar {
 namespace {
@@ -20,7 +21,10 @@ std::atomic<int> reserved_user{-1};
 // names. All arguments here are diagnostic constants, IDs and counters.
 struct Report {
   FILE* file = nullptr;
-  int remaining = 0;
+  int remaining = 0, launch_user = -1;
+  const char* role(int user) const {
+    return user <= 0 ? "unassigned" : user == launch_user ? "launch" : "other";
+  }
   bool finishing = false;
   uint64_t start = 0;
   ~Report() { close(); }
@@ -61,6 +65,59 @@ struct Report {
   }
 };
 
+// Guitar preferences follow the console. Saves and game settings still use
+// the launch profile. Only migrate a single unambiguous legacy assignment.
+// Never select a winner using filesystem traversal order or the launch user.
+Config shared_config(const std::filesystem::path& root, Report& log) {
+  namespace fs = std::filesystem;
+  std::error_code error;
+  const auto target = root / "guitar.cfg";
+  if (fs::exists(target, error)) {
+    auto cfg = load(root);
+    if (cfg.method == Method::none) log.line("shared config invalid, register again");
+    return cfg;
+  }
+  if (error) return {};
+  if (fs::exists(root / ".guitar-offered", error) || error) return {};
+  Config found{};
+  unsigned count = 0;
+  for (fs::directory_iterator it(root / "profiles", error), end; !error && it != end; it.increment(error)) {
+    const auto& dir = it->path();
+    const auto key = dir.filename().string();
+    if (key.size() != 8 || key.find_first_not_of("0123456789ABCDEFabcdef") != std::string::npos)
+      continue;
+    if (++count > 64) {
+      log.line("profile scan limit, register again");
+      return {};
+    }
+    const auto entry = it->symlink_status(error);
+    if (error) break;
+    if (!fs::is_directory(entry)) continue;
+    auto status = fs::symlink_status(dir / "guitar.cfg", error);
+    if (error == std::errc::no_such_file_or_directory) error.clear();
+    if (error) break;
+    if (!fs::is_regular_file(status)) continue;
+    const auto old = load(dir);
+    if (old.method == Method::none) continue;
+    if (old.method == Method::buttons && !old.button_user) {
+      log.line("legacy unassigned buttons ignored, register again");
+      continue;
+    }
+    if (found.method != Method::none && !(old == found)) {
+      log.line("conflicting profile registrations, register again");
+      return {};
+    }
+    found = old;
+  }
+  if (error) {
+    log.line("profile scan incomplete, register again");
+    return {};
+  }
+  if (found.method != Method::none)
+    log.line("migration from profile method=%s stored=%d", method_name(found.method), int(save(root, found)));
+  return found;
+}
+
 struct Session {
   Config config{};
   std::unique_ptr<Pads> pads;
@@ -90,7 +147,7 @@ Session& current() {
 struct Candidate {
   Check check{};
   int user = -1;
-  uint8_t generation = 0;
+  uint8_t generation = 0, channel = 0, subtype = 0;
   uint16_t location = 0, vid = 0, pid = 0;
   Method method = Method::none;
   bool connected = false;
@@ -240,8 +297,9 @@ struct Discovery {
       }
       const auto method = pad.instrument ? Method::instrument : Method::buttons;
       if (!c.connected || c.last_class != pad.pad_class || c.method != method) {
-        log.line("source=%d port=%d pad info_rc=%d class=%d parse_rc=%d parsed_class=%d valid_guitar=%d",
-                 i, pad.port, pad.info_rc, pad.pad_class, pad.parse_rc, pad.parsed_class, int(pad.instrument));
+        log.line("source=%d port=%d pad info_rc=%d class=%d parse_rc=%d parsed_class=%d valid_guitar=%d user=%s",
+                 i, pad.port, pad.info_rc, pad.pad_class, pad.parse_rc, pad.parsed_class, int(pad.instrument),
+                 log.role(pad.user));
         c.last_class = pad.pad_class;
       }
       c.connected = true;
@@ -254,9 +312,12 @@ struct Discovery {
     UsbReport packet;
     for (int burst = 0; burst < 32 && usb.poll(packet); ++burst) {
       GuitarState sample;
-      if (!decode_guitar(packet.vid, packet.pid, packet.data, packet.size, sample)) continue;
+      if (!decode_guitar(packet.vid, packet.pid, packet.data, packet.size, sample, packet.subtype)) continue;
       p3.observe(packet, log);
-      if (c.location != usb.location() || c.vid != packet.vid || c.pid != packet.pid) c.reset();
+      if (c.location != usb.location() || c.vid != packet.vid || c.pid != packet.pid ||
+          c.channel != packet.channel || c.subtype != packet.subtype) c.reset();
+      c.channel = packet.channel;
+      c.subtype = packet.subtype;
       c.connected = true;
       c.location = usb.location();
       c.vid = packet.vid;
@@ -298,21 +359,16 @@ struct Discovery {
     }
   }
 
-  int resume(const Config& cfg, const UsbGuitar& reader, const Pads& pads, int owner) const {
+  int resume(const Config& cfg, const UsbGuitar& reader, const Pads& pads) const {
     const auto& usb = inputs[usb_index];
     if (cfg.method == Method::buttons) {
-      // v1.1.1 stored the method but not the player. Only infer it for a
-      // single pad belonging to the launch user. Never guess between users.
-      if (!cfg.button_user && (users != 1 || pads.users_rc < 0 || usb.connected)) return -1;
+      if (usb.connected && is_x360_receiver(usb.vid, usb.pid)) return usb_index;
+      if (!cfg.button_user) return -1;
       for (int i = 0; i < usb_index; ++i) {
         const auto& p = pads.pad[i];
-        if (cfg.button_user) {
-          // A signed-in player can have an open port before a wireless
-          // controller starts reporting. Retain that exact port for gameplay.
-          if (p.user == cfg.button_user && (p.port == kInstrumentPort) == cfg.special_port) return i;
-        } else if (p.connected && !p.intercepted && p.user == owner) {
-          return i;
-        }
+        // A signed-in player can have an open port before a mapped guitar
+        // wakes. Only retain the exact port verified during registration.
+        if (p.user == cfg.button_user && (p.port == kInstrumentPort) == cfg.special_port) return i;
       }
       return -1;
     }
@@ -322,7 +378,7 @@ struct Discovery {
       // The PS5 may already be supplying this guitar through its controller
       // service. Require the saved receiver to be present and a single
       // verified instrument. An ordinary DualSense is never enough.
-      if (is_xplorer(cfg.vid, cfg.pid) || cfg.vid != reader.vendor() ||
+      if (is_xbox_guitar(cfg.vid, cfg.pid) || cfg.vid != reader.vendor() ||
           cfg.pid != reader.product()) return -1;
     }
     int instrument = -1;
@@ -334,7 +390,7 @@ struct Discovery {
     }
     // A saved instrument must still supply a verified guitar report.
     if (cfg.method == Method::instrument && instrument == -1 && usb.connected &&
-        !is_xplorer(usb.vid, usb.pid))
+        !is_xbox_guitar(usb.vid, usb.pid))
       return usb_index;
     return instrument >= 0 ? instrument : -1;
   }
@@ -364,6 +420,7 @@ struct Discovery {
 
 void bind(Session& s, Discovery& detection, int source, Config config, bool waiting = false) {
   s.usb->collect_hints(false);
+  s.usb->request_snapshot();
   auto& selected = detection.inputs[source];
   // A saved button route can temporarily gain full instrument reports.
   // Keep the original permission to accept buttons on that same port.
@@ -386,7 +443,7 @@ void bind(Session& s, Discovery& detection, int source, Config config, bool wait
     pad_index = -1;
     // Only suppress a pad if it independently followed the whole same test.
     // A connected DualSense on another user always remains available.
-    if (selected.check.playable() && !is_xplorer(selected.vid, selected.pid)) {
+    if (selected.check.playable() && !is_xbox_guitar(selected.vid, selected.pid)) {
       for (int i = 0; i < kUsers; ++i) {
         if (detection.inputs[i].check.playable()) {
           if (pad_index != -1) { pad_index = -1; break; }
@@ -396,7 +453,8 @@ void bind(Session& s, Discovery& detection, int source, Config config, bool wait
     }
   } else {
     if (!waiting && s.usb->vendor() && !is_xplorer(s.usb->vendor(), s.usb->product()) &&
-        (switching || s.usb->access_denied() || detection.inputs[usb_index].check.playable()))
+        (switching || s.usb->access_denied() || detection.inputs[usb_index].check.playable() ||
+         (config.method == Method::buttons && is_x360_receiver(s.usb->vendor(), s.usb->product()))))
       s.receiver = s.usb->detected_location();
     s.usb.reset();
   }
@@ -409,8 +467,9 @@ void bind(Session& s, Discovery& detection, int source, Config config, bool wait
     }
   }
   if (pad_index < 0) s.pads.reset();
-  s.report.line("selected source=%d method=%s duplicate_pad=%d", source,
-                method_name(config.method), int(source == usb_index && pad_index >= 0));
+  s.report.line("selected source=%d method=%s duplicate_pad=%d assigned_user=%s", source,
+                method_name(config.method), int(source == usb_index && pad_index >= 0),
+                source == usb_index ? "USB" : s.report.role(s.pad_user));
 }
 
 PanelState panel(const char* title, const char* action, const char* description, const char* status,
@@ -497,7 +556,11 @@ void usb_state(UsbGuitar& reader, GuitarState* sample) noexcept {
   if (sample && matches) s.config.calibrate(*sample);
   const bool active = matches && reader.connected();
   if (s.connected != active) {
-    if (active) s.config.method = method_for(reader.route());
+    if (active) {
+      s.config.method = method_for(reader.route());
+      if (is_x360_receiver(reader.vendor(), reader.product()))
+        s.report.line("gameplay %s %s", reader.status(), reader.details());
+    }
     s.report.line("gameplay USB %s method=%s", active ? "receiving" : "disconnected",
                   method_name(s.config.method));
     s.connected = active;
@@ -514,9 +577,14 @@ void release() noexcept { current().clear(); }
 void setup(InstallScreen& screen, const Profile& profile) {
   auto& s = current();
   s.clear();
-  const Config cfg = load(profile.root);
+  const auto shared = profile.root.parent_path().parent_path();
+  s.report.launch_user = profile.user;
+  s.report.begin(true);
+  const Config cfg = shared_config(shared, s.report);
+  s.report.line("scope=shared previous=%s assigned_user=%s port=%d", method_name(cfg.method),
+                s.report.role(cfg.button_user), cfg.special_port ? kInstrumentPort : kStandardPort);
   const bool saved = cfg.method != Method::none;
-  const auto offered = profile.root / ".guitar-offered";
+  const auto offered = shared / ".guitar-offered";
   bool first = !saved;
   if (FILE* marker = std::fopen(offered.c_str(), "rb")) {
     first = false;
@@ -525,7 +593,6 @@ void setup(InstallScreen& screen, const Profile& profile) {
   s.pads = std::make_unique<Pads>();
   s.usb = std::make_unique<UsbGuitar>();
   if (saved && !cfg.native()) s.usb->prefer(cfg.vid, cfg.pid, cfg.usb_route());
-  if (saved) s.report.begin(true);
   auto& pads = *s.pads;
   Discovery detection;
   bool registering = false;
@@ -557,8 +624,8 @@ void setup(InstallScreen& screen, const Profile& profile) {
     if (registering || saved) detection.read(pads, *s.usb, s.report, now);
 
     if (!registering) {
-      const int restored = saved ? detection.resume(cfg, *s.usb, pads, profile.user) : -1;
-      const bool waiting = button_mode && restored >= 0 &&
+      const int restored = saved ? detection.resume(cfg, *s.usb, pads) : -1;
+      const bool waiting = button_mode && restored >= 0 && restored < usb_index &&
                            (!pads.pad[restored].connected || pads.pad[restored].intercepted);
       if (button_mode && (edges & circle)) {
         s.report.line("DualSense selected for this session, saved settings retained");
@@ -568,9 +635,10 @@ void setup(InstallScreen& screen, const Profile& profile) {
         mark_offered();
         registering = true;
         detection = {};
+        s.usb->request_snapshot();
         s.usb->collect_hints(true);
         s.report.begin(false);
-        s.report.line("service_rc=%d pad_init_rc=%d users_rc=%d previous=%s",
+        s.report.line("scope=shared service_rc=%d pad_init_rc=%d users_rc=%d previous=%s",
                       pads.service_rc, pads.init_rc, pads.users_rc, method_name(cfg.method));
         deadline = now + 120000;
         next_frame = 0;
@@ -580,9 +648,9 @@ void setup(InstallScreen& screen, const Profile& profile) {
           detection.summarize(s.report);
           const auto actual = detection.inputs[restored].method;
           if (waiting) s.report.line("waiting for saved PS5 buttons port=%d", pads.pad[restored].port);
-          else if (button_mode)
-            s.report.line("PS5 buttons auto restore=%s port=%d",
-                          cfg.button_user ? "saved player" : "single legacy pad", pads.pad[restored].port);
+          else if (button_mode && restored < usb_index)
+            s.report.line("PS5 buttons auto restore=saved player port=%d user=%s",
+                          pads.pad[restored].port, s.report.role(cfg.button_user));
           else if (actual == cfg.method) s.report.line("saved reader confirmed");
           else s.report.line("reader fallback preferred=%s selected=%s saved settings retained",
                              method_name(cfg.method), method_name(actual));
@@ -600,7 +668,7 @@ void setup(InstallScreen& screen, const Profile& profile) {
         const unsigned seconds = unsigned((deadline - now + 999) / 1000);
         const char* status = saved ? "Checking saved guitar" : "DualSense ready";
         if (waiting) status = "Waiting for guitar";
-        else if (restored >= 0) status = button_mode ? "PS5 buttons ready" : "Guitar ready";
+        else if (restored >= 0) status = button_mode && restored < usb_index ? "PS5 buttons ready" : "Guitar ready";
         std::snprintf(message, sizeof(message), "%s  /  Play in %u second%s",
                       status, seconds, seconds == 1 ? "" : "s");
         const char* detail = "Connect your cable or receiver. Turn on the guitar and choose a PS5 user if asked.";
@@ -613,8 +681,8 @@ void setup(InstallScreen& screen, const Profile& profile) {
             detail = "Turn on the guitar for the saved player.\nThe game will keep checking as you play.";
           else if (restored >= 0)
             detail = "Guitar controls will start automatically.\nPress Circle to use DualSense instead.";
-          else if (!cfg.button_user && detection.users > 1)
-            detail = "Several controllers are connected.\nRegister once to save the guitar player.";
+          else if (!cfg.button_user)
+            detail = "This older setup has no assigned user.\nRegister once to save the guitar player.";
           else
             detail = "Turn on your guitar and choose the same\nPS5 user you used for registration.";
         }
@@ -665,11 +733,11 @@ void setup(InstallScreen& screen, const Profile& profile) {
           result.button_user = c->user;
           result.special_port = pads.pad[best].port == kInstrumentPort;
         }
-        const bool stored = save(profile.root, result);
+        const bool stored = save(shared, result);
         s.report.line("config saved=%d", int(stored));
         bind(s, detection, best, result);
         screen.instrument(panel("Guitar setup", stored ? "Guitar saved" : "Ready for this session",
-            stored ? "Your profile will remember this input method." :
+            stored ? "Guitar saved for all users on this PS5." :
                      "Could not save the settings. You can still play.",
             s.report.file ? "Log in /data/ghwor/logs/\nguitar-registration.log" : "Guitar log unavailable",
             "Release all buttons. Starting the game.", check));
@@ -680,6 +748,7 @@ void setup(InstallScreen& screen, const Profile& profile) {
         s.report.line("retry");
         detection.summarize(s.report, false);
         detection = {};
+        s.usb->request_snapshot();
         last_progress = 0;
         deadline = now + 120000;
         continue;
@@ -693,8 +762,13 @@ void setup(InstallScreen& screen, const Profile& profile) {
         const char* action = check ? instruction(check->step) : "Connect your guitar";
         const char* commands = "Hold Options for 2 seconds to cancel";
         if (waiting) {
-          std::snprintf(detail, sizeof(detail), "Connect one guitar and press green.\nMulti-platform Les Paul uses P3, dial 1.\nChoose a PS5 user if asked.");
-          std::snprintf(result, sizeof(result), "%u PS5 pads  /  %.75s", detection.users, s.usb->status());
+          if (is_x360_receiver(s.usb->vendor(), s.usb->product()))
+            std::snprintf(detail, sizeof(detail), "%s", s.usb->connected() ?
+                "Xbox 360 guitar linked. Press green." :
+                "Use the Xbox 360 receiver directly.\nTurn the guitar off and on, then press green.\nPair with the receiver if needed.");
+          else std::snprintf(detail, sizeof(detail), "Connect one guitar and press green.\nMulti-platform Les Paul uses P3, dial 1.\nChoose a PS5 user if asked.");
+          std::snprintf(result, sizeof(result), "%u PS5 pad%s  /  %.75s",
+                        detection.users, detection.users == 1 ? "" : "s", s.usb->status());
           commands = "Hold Options for 2 seconds to cancel and keep the report\n/data/ghwor/logs/guitar-registration.log";
         } else if (review) {
           std::snprintf(detail, sizeof(detail), "Frets and strum verified\nWhammy %s   Tilt %s\nStar button %s   Pause %s",

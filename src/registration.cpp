@@ -50,7 +50,7 @@ bool valid(const Config& c) {
       (c.button_user && c.method != Method::buttons) || (c.special_port && !c.button_user))
     return false;
   if (c.native()) return !c.vid && !c.pid;
-  if (c.method == Method::hid && is_xplorer(c.vid, c.pid)) return false;
+  if (c.method == Method::hid && is_xbox_guitar(c.vid, c.pid)) return false;
   return guitar_name(c.vid, c.pid) != nullptr;
 }
 }  // namespace

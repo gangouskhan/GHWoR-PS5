@@ -543,7 +543,7 @@ int gh::run_fret_test(gh::Video& video, const std::function<void(const char*)>& 
     // Count fast repeated strums even if both edges arrive in the same frame.
     for (int n = 0; n < 64 && guitar.poll(report); ++n) {
       gh::GuitarState input;
-      if (gh::decode_guitar(report.vid, report.pid, report.data, report.size, input))
+      if (gh::decode_guitar(report.vid, report.pid, report.data, report.size, input, report.subtype))
         diagnostic.sample(ms, report.vid, report.pid, input);
     }
     const char* status = guitar.status();

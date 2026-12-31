@@ -32,7 +32,7 @@ constexpr int primary = 123456712, secondary = 123456713, other = 123456714;
 enum class Layout { normal, owner_only, swapped, replacement, guest_only };
 Layout layout = Layout::normal;
 int owner_handle = 20;
-enum class Mode { buttons, instrument, special, usb, xbox, cancelled, different, idle, reconnect,
+enum class Mode { buttons, instrument, special, usb, xbox, wireless, cancelled, different, idle, reconnect,
                   dualsense, skip, timeout, p3, p3resume, p3denied, p3short };
 Mode mode;
 bool p3() {
@@ -117,7 +117,7 @@ int scePadReadState(int handle, void* raw) {
   d[0x68/4] = generation;
   d[0x50/4] = uint32_t(clock_us);
   d[0] = handle == owner_handle ? owner_buttons() : 0;
-  if (guitar && mode != Mode::xbox && !p3()) d[0] |= action();
+  if (guitar && mode != Mode::xbox && mode != Mode::wireless && !p3()) d[0] |= action();
   if (handle == 21 && mode == Mode::different && between(500,560)) d[0] = 0;
   if (guitar && overlay) d[0] |= 0x80000000u;
   return 0;
@@ -164,9 +164,10 @@ bool UsbGuitar::poll(UsbReport& out, std::span<const uint16_t> claimed) noexcept
     std::strcpy(status_, "No supported USB guitar");
     return false;
   }
-  const bool xbox = mode == Mode::xbox;
-  detected_vid_ = p3() ? 0x12ba : xbox ? 0x1430 : 0x0e6f;
-  detected_pid_ = p3() ? 0x0100 : xbox ? 0x4748 : 0x0249;
+  const bool wireless = mode == Mode::wireless;
+  const bool xbox = mode == Mode::xbox || wireless;
+  detected_vid_ = p3() ? 0x12ba : wireless ? 0x045e : xbox ? 0x1430 : 0x0e6f;
+  detected_pid_ = p3() ? 0x0100 : wireless ? 0x0719 : xbox ? 0x4748 : 0x0249;
   detected_location_ = 0x102;
   if (mode == Mode::p3short) {
     rejected_length_ = 26;
@@ -204,6 +205,16 @@ bool UsbGuitar::poll(UsbReport& out, std::span<const uint16_t> claimed) noexcept
     out.data[2] = buttons & 255; out.data[3] = buttons >> 8;
     out.data[11] = bar() == 240 ? 0x7f : 0x80;
     out.data[13] = tilt() > 100 ? 0x70 : 0;
+    if (wireless) {
+      std::memmove(out.data + 4, out.data, 20);
+      out.size = 29;
+      out.channel = 2;
+      out.subtype = 7;
+      out.data[1] = 1;
+      out.data[2] = 0;
+      out.data[3] = 0xf0;
+      out.data[5] = 19;
+    }
   } else {
     out.size = 64; out.data[0] = 1;
     out.data[8] = a.up ? 0 : a.down ? 4 : 15;
@@ -236,7 +247,9 @@ void run_driver() {
   if (p3()) assert(devices.front().info.type == PadType::kPS3);
   auto id = devices.front().id;
   auto caps = driver.GetDeviceCapabilities(id);
-  assert(caps && caps->subtype == (mode == Mode::xbox ? 7 : 6));
+  const bool xbox = mode == Mode::xbox || mode == Mode::wireless;
+  assert(caps && caps->subtype == (xbox ? 7 : 6));
+  if (xbox) assert(devices.front().info.type == PadType::kX360);
   auto state = driver.GetDeviceState(id);
   const auto expected = gameplay_buttons == 0x6040 ? kPadA | kPadB | kPadDPadDown :
                                                     kPadA | kPadLeftShoulder | kPadDPadDown;
@@ -267,19 +280,22 @@ int main() {
   char temp[] = "/tmp/gh-input-test-XXXXXX";
   assert(mkdtemp(temp));
   fs::current_path(temp);
-  fs::create_directory("settings");
-  gh::Profile p{primary, "PrivateName", "settings"};
+  const fs::path shared = "userdata";
+  gh::Profile p{primary, "PrivateName", "userdata/profiles/075BCD08"};
+  gh::Profile p2{secondary, "OtherUser", "userdata/profiles/075BCD09"};
+  fs::create_directories(p.root);
+  fs::create_directories(p2.root);
   run(p, Mode::skip, false);
   assert(!registered_pad() && !registered_usb() && !reviewed && !services);
-  assert(load(p.root).method == Method::none);
-  for (auto m : {Mode::buttons, Mode::instrument, Mode::special, Mode::usb, Mode::p3, Mode::xbox}) {
+  assert(load(shared).method == Method::none);
+  for (auto m : {Mode::buttons, Mode::instrument, Mode::special, Mode::usb, Mode::p3, Mode::xbox, Mode::wireless}) {
     run(p, m, m == Mode::instrument || m == Mode::special);
     assert(reviewed && saved_panel);
-    auto config = load(p.root);
+    auto config = load(shared);
     const Method method = m == Mode::buttons ? Method::buttons :
                           (m == Mode::instrument || m == Mode::special) ? Method::instrument : Method::fs;
     assert(config.method == method && config.bar == (m != Mode::buttons) && config.tilt == config.bar);
-    assert(gh_guitar_user(secondary) == (m != Mode::xbox && m != Mode::special && m != Mode::p3));
+    assert(gh_guitar_user(secondary) == (m != Mode::xbox && m != Mode::wireless && m != Mode::special && m != Mode::p3));
     assert(registered_pad() == config.native());
     assert(bool(registered_usb()) != registered_pad());
     if (config.native()) {
@@ -377,54 +393,97 @@ int main() {
     assert(!services && !open_handles);
   }
   // Automatic recovery must identify the actual reader, keep calibration
-  // in the profile and never replace the preference without a save press.
-  const auto original = load(p.root);
+  // in shared settings and never replace the preference without a save press.
+  const auto original = load(shared);
   const Config saved_service{Method::usbd, 0x12ba, 0x0100, 8, 240, 10, true, true, true};
-  assert(save(p.root, saved_service));
-  const auto service_file = file("settings/guitar.cfg");
+  assert(save(shared, saved_service));
+  const auto service_file = file("userdata/guitar.cfg");
   run(p, Mode::p3resume, false);
   assert(registered_usb() && !registered_pad() && !saved_panel);
   assert(file("guitar-reconnect.log").find("reader fallback preferred=USBD selected=USB FS") != std::string::npos);
-  assert(file("settings/guitar.cfg") == service_file);
+  assert(file("userdata/guitar.cfg") == service_file);
   release();
   // A different receiver must not inherit USB settings or calibration.
   run(p, Mode::reconnect, true);
   assert(!registered_pad() && !registered_usb() && !gh_guitar_user(secondary));
   release();
-  assert(save(p.root, {Method::fs, 0x0e6f, 0x0249}));
+  assert(save(shared, {Method::fs, 0x0e6f, 0x0249}));
   run(p, Mode::reconnect, false);
   assert(!registered_pad() && !registered_usb() && !gh_guitar_user(secondary));
   release();
   run(p, Mode::reconnect, true);
   assert(registered_pad() && !registered_usb() && gh_guitar_user(secondary));
-  assert(paired_receiver() == 0x102 && load(p.root).method == Method::fs);
+  assert(paired_receiver() == 0x102 && load(shared).method == Method::fs);
   assert(file("guitar-reconnect.log").find("preferred=USB FS selected=PS5 guitar") != std::string::npos);
   release();
-  assert(save(p.root, {Method::instrument}));
+  assert(save(shared, {Method::instrument}));
   run(p, Mode::p3resume, false);
-  assert(registered_usb() && !registered_pad() && load(p.root).method == Method::instrument);
+  assert(registered_usb() && !registered_pad() && load(shared).method == Method::instrument);
   assert(file("guitar-reconnect.log").find("preferred=PS5 guitar selected=USB FS") != std::string::npos);
   release();
-  assert(save(p.root, {Method::buttons}));
+  assert(save(shared, {Method::buttons}));
   run(p, Mode::p3resume, false);
   assert(!registered_usb() && !registered_pad());
   release();
-  // Issue #3. An existing v1.1.1 registration, a single standard pad
-  // (class 0, parse_rc 0) and no supported USB device. Launch with no input.
-  const auto legacy = file("settings/guitar.cfg");
+  // A v1 record identifies no player. Never assume the one pad is a guitar.
+  const auto legacy = file("userdata/guitar.cfg");
   assert(legacy.size() == 15 && legacy.substr(0, 4) == "GHG\1");
+  for (auto users : {Layout::normal, Layout::guest_only, Layout::owner_only}) {
+    layout = users;
+    run(p, Mode::idle, false);
+    assert(!registered_pad() && !registered_usb());
+    assert(file("userdata/guitar.cfg") == legacy);
+  }
+  // Issue #3. Save on P2, launch on P1 with the guitar still assigned to P2.
+  layout = Layout::swapped;
+  run(p2, Mode::buttons, false);
+  assert(gh_guitar_user(secondary) && load(shared).button_user == secondary);
+  assert(!fs::exists(p.root / "guitar.cfg") && !fs::exists(p2.root / "guitar.cfg"));
+  auto p2file = file("userdata/guitar.cfg");
+  release();
+  layout = Layout::normal;
   run(p, Mode::idle, false);
-  assert(!registered_pad());  // No way to identify one of two ordinary pads.
-  layout = Layout::guest_only;
+  assert(registered_pad() && gh_guitar_user(secondary) && !gh_guitar_user(primary));
+  auto reconnect = file("guitar-reconnect.log");
+  assert(reconnect.find("scope=shared previous=PS5 buttons assigned_user=other") != std::string::npos);
+  assert(reconnect.find("user=launch") != std::string::npos);
+  assert(reconnect.find("selected source=1 method=PS5 buttons duplicate_pad=0 assigned_user=other") != std::string::npos);
+  assert(reconnect.find("12345671") == std::string::npos && reconnect.find("OtherUser") == std::string::npos);
+  gh::GuitarState chord;
+  gameplay_buttons = 0;
+  assert(read_pad(chord));
+  gameplay_buttons = 0x6040;
+  assert(read_pad(chord) && chord.frets == 3 && chord.down);
+  release();
+  // A single RC1 config migrates without touching any user file. Conflicts
+  // and records without an assigned player require manual registration.
+  fs::remove(shared / ".guitar-offered");
+  fs::rename(shared / "guitar.cfg", p2.root / "guitar.cfg");
+  assert(save(p.root, {Method::instrument}));
   run(p, Mode::idle, false);
-  assert(!registered_pad());  // Never take a different user's pad on a guess.
+  assert(!registered_pad() && !fs::exists(shared / "guitar.cfg"));
+  assert(file("guitar-reconnect.log").find("conflicting profile") != std::string::npos);
+  fs::remove(shared / ".guitar-offered");
+  assert(save(p.root, {Method::buttons}));
+  run(p, Mode::idle, false);
+  assert(registered_pad() && gh_guitar_user(secondary));
+  assert(file("userdata/guitar.cfg") == p2file);
+  assert(file((p2.root / "guitar.cfg").c_str()) == p2file);
+  assert(file((p.root / "guitar.cfg").c_str()) == legacy);
+  release();
   layout = Layout::owner_only;
+  run(p, Mode::idle, false);
+  assert(!registered_pad());
+  run(p, Mode::buttons, false, true);
+  assert(reviewed && saved_panel && load(shared).button_user == primary);
+  const auto assigned = file("userdata/guitar.cfg");
+  release();
   run(p, Mode::idle, false, true);
   assert(registered_pad() && !registered_usb() && ms() == 4000 && !reviewed && !saved_panel);
-  assert(file("settings/guitar.cfg") == legacy);
-  auto reconnect = file("guitar-reconnect.log");
+  assert(file("userdata/guitar.cfg") == assigned);
+  reconnect = file("guitar-reconnect.log");
   assert(reconnect.find("USB 0000:0000 No supported USB guitar") != std::string::npos);
-  assert(reconnect.find("auto restore=single legacy pad") != std::string::npos);
+  assert(reconnect.find("auto restore=saved player") != std::string::npos);
   assert(reconnect.find("selected source=0 method=PS5 buttons") != std::string::npos);
   gh::GuitarState sample;
   gameplay_buttons = 0;
@@ -450,12 +509,12 @@ int main() {
   owner_handle = 20;
   run(p, Mode::dualsense, false);
   assert(!registered_pad() && !registered_usb() && ms() < 200);
-  assert(file("settings/guitar.cfg") == legacy);
+  assert(file("userdata/guitar.cfg") == assigned);
   assert(file("guitar-reconnect.log").find("DualSense selected") != std::string::npos);
   run(p, Mode::buttons, false, true);
-  assert(reviewed && saved_panel && load(p.root).button_user == primary);
+  assert(reviewed && saved_panel && load(shared).button_user == primary);
   release();
-  const auto bound = file("settings/guitar.cfg");
+  const auto bound = file("userdata/guitar.cfg");
   assert(bound.size() == 20 && bound.substr(0, 4) == "GHG\2");
   // A paired wireless controller can wake after the controls screen.
   // Only a previously assigned player and port may remain pending.
@@ -488,7 +547,7 @@ int main() {
   release();
   layout = Layout::normal;
   run(p, Mode::special, false);
-  assert(registered_pad() && load(p.root).special_port && !gh_guitar_user(secondary));
+  assert(registered_pad() && load(shared).special_port && !gh_guitar_user(secondary));
   release();
   run(p, Mode::idle, false);
   assert(registered_pad() && !gh_guitar_user(secondary));
@@ -498,8 +557,8 @@ int main() {
   assert(!registered_pad());  // A standard pad cannot replace the special port.
   for (auto bad : {bound.substr(0, 15), bound + "x", bound.substr(0, 15) + std::string(5, '\0'),
                    bound.substr(0, 19) + "\2", bound.substr(0, 4) + "\5" + bound.substr(5)}) {
-    std::ofstream("settings/guitar.cfg", std::ios::binary) << bad;
-    assert(load(p.root).method == Method::none);
+    std::ofstream("userdata/guitar.cfg", std::ios::binary) << bad;
+    assert(load(shared).method == Method::none);
   }
   layout = Layout::owner_only;
   run(p, Mode::idle, false);
@@ -523,18 +582,18 @@ int main() {
     b.intercepted = true;
     assert(pads.preview(1) == 0);
   }
-  assert(save(p.root, original));
-  const auto existing = file("settings/guitar.cfg");
+  assert(save(shared, original));
+  const auto existing = file("userdata/guitar.cfg");
   for (auto m : {Mode::p3denied, Mode::p3short}) {
     run(p, m, false);
-    assert(!registered_usb() && !reviewed && !saved_panel && file("settings/guitar.cfg") == existing);
+    assert(!registered_usb() && !reviewed && !saved_panel && file("userdata/guitar.cfg") == existing);
     const auto log = file("guitar-registration.log");
     assert(log.find("P3 12ba:0100 valid_reports=0") != std::string::npos);
     assert(log.find(m == Mode::p3denied ? "direct=13" : "P3 rejected_bytes=26") != std::string::npos);
     assert(log.find("whammy_raw=") == std::string::npos);
   }
   run(p, Mode::different, false);
-  assert(!saved_panel && !reviewed && file("settings/guitar.cfg") == existing);
+  assert(!saved_panel && !reviewed && file("userdata/guitar.cfg") == existing);
   assert(file("guitar-registration.log").find("cancelled") != std::string::npos);
   assert(file("guitar-registration.log").find("other_frets_at_step=--YBO") != std::string::npos);
   assert(!file("guitar-registration-previous.log").empty());
@@ -549,9 +608,9 @@ int main() {
   assert(timeout.find("source=1 step=Press green frets_seen=-----") != std::string::npos);
   assert(timeout.find("timeout, previous settings retained") != std::string::npos);
   assert(std::count(timeout.begin(), timeout.end(), '\n') <= 112);
-  assert(!reviewed && !services && !open_handles && file("settings/guitar.cfg") == existing);
-  std::ofstream("settings/guitar.cfg", std::ios::binary | std::ios::app) << "junk";
-  assert(load(p.root).method == Method::none);
+  assert(!reviewed && !services && !open_handles && file("userdata/guitar.cfg") == existing);
+  std::ofstream("userdata/guitar.cfg", std::ios::binary | std::ios::app) << "junk";
+  assert(load(shared).method == Method::none);
   fs::current_path(cwd);
   fs::remove_all(temp);
   puts("Registration, player isolation, profile persistence and gameplay handoff passed");

@@ -1,6 +1,7 @@
 #include "gh/usb.h"
 #include "gh/guitar.h"
 #include "usb_input.h"
+#include "x360_wireless.h"
 
 #include <algorithm>
 #include <iterator>
@@ -53,12 +54,15 @@ uint64_t now_ms() noexcept {
 UsbGuitar::~UsbGuitar() { close_input(); }
 
 UsbRoute UsbGuitar::route() const noexcept {
+  if (wireless_) return wireless_->route();
   if (!alternate_) return UsbRoute::direct;
   if (alternate_->hid()) return UsbRoute::hid;
   return alternate_->service() ? UsbRoute::usbd : UsbRoute::fs;
 }
 
 void UsbGuitar::close_input() noexcept {
+  delete wireless_;
+  wireless_ = nullptr;
   delete alternate_;
   alternate_ = nullptr;
   if (fd_ >= 0) close(fd_);
@@ -77,7 +81,7 @@ int UsbGuitar::open_input(int control, const char* control_path, unsigned bus, u
   request.ugd_data = config;
   request.ugd_maxlen = sizeof(config);
   request.ugd_config_index = USB_UNCONFIG_INDEX;
-  if (xplorer) {
+  if (is_xbox_guitar(vid_, pid_)) {
     // Use the active index as in the console capture. This is read-only.
     int index = -1;
     if (ioctl(control, USB_GET_CONFIG, &index) == 0 && index >= 0 && index < USB_UNCONFIG_INDEX)
@@ -85,6 +89,22 @@ int UsbGuitar::open_input(int control, const char* control_path, unsigned bus, u
   }
   if (ioctl(control, USB_GET_FULL_DESC, &request) != 0) {
     snprintf(status_, sizeof(status_), "USB %04x:%04x config error %d", vid_, pid_, errno);
+    return -1;
+  }
+  const bool saved = preferred_vid_ == vid_ && preferred_pid_ == pid_;
+  if (is_x360_receiver(vid_, pid_)) {
+    if (request.ugd_actlen > sizeof(config) ||
+        !usb_detail::radio_endpoints(config, request.ugd_actlen)) {
+      snprintf(status_, sizeof(status_), "USB %04x:%04x unexpected radio interfaces", vid_, pid_);
+      return -1;
+    }
+    wireless_ = new (std::nothrow) WirelessReceiver(control, vid_, pid_, control_path, bus, address,
+                                                    saved ? preferred_ : UsbRoute::fs);
+    if (wireless_ && wireless_->begin(now_ms())) return control;
+    if (wireless_) wireless_->describe(status_, details_);
+    snprintf(status_, sizeof(status_), "USB %04x:%04x radio input unavailable", vid_, pid_);
+    delete wireless_;
+    wireless_ = nullptr;
     return -1;
   }
   usb_detail::InputEndpoint info{0, 0x81, usb_detail::kXplorerPacket};
@@ -100,7 +120,6 @@ int UsbGuitar::open_input(int control, const char* control_path, unsigned bus, u
   char path[48];
   snprintf(path, sizeof(path), "/dev/usb/%u.%u.%u", bus, address, endpoint);
   const uint16_t location = static_cast<uint16_t>((bus << 8) | address);
-  const bool saved = preferred_vid_ == vid_ && preferred_pid_ == pid_;
   const auto first = saved ? preferred_ : UsbRoute::direct;
 
   if (retry_location_ != location || retry_vid_ != vid_ || retry_pid_ != pid_)
@@ -212,6 +231,22 @@ void UsbGuitar::scan(std::span<const uint16_t> claimed) noexcept {
   rejected_length_ = 0;
   bool found = false;
   int error = 0;
+  // An idle radio adapter is not evidence of a guitar. Give dedicated
+  // instruments first choice unless the registered guitar uses a radio.
+  const bool want_radio = is_x360_receiver(preferred_vid_, preferred_pid_);
+  struct Deferred {
+    int control = -1;
+    uint16_t vid{}, pid{}, location{};
+    char path[48]{};
+  } deferred;
+  const auto attempt = [&](int control, const char* path, uint16_t location) {
+    found = true;
+    detected_vid_ = vid_;
+    detected_pid_ = pid_;
+    detected_location_ = location;
+    rejected_length_ = 0;
+    fd_ = open_input(control, path, location >> 8, location & 255);
+  };
   // The diagnostic checks both names for endpoint zero. Some PS5 setups
   // expose only the numbered nodes. Probe each physical address once.
   uint8_t seen[256][16]{};
@@ -244,12 +279,13 @@ void UsbGuitar::scan(std::span<const uint16_t> claimed) noexcept {
       } else {
         byte |= mask;
         if (guitar_name(vid_, pid_)) {
-          found = true;
-          detected_vid_ = vid_;
-          detected_pid_ = pid_;
-          detected_location_ = location;
-          rejected_length_ = 0;
-          fd_ = open_input(control, path, bus, address);
+          if (is_x360_receiver(vid_, pid_) == want_radio) {
+            attempt(control, path, location);
+          } else if (deferred.control < 0) {
+            deferred = {control, vid_, pid_, location};
+            strcpy(deferred.path, path);
+            continue;
+          }
         } else if (hints_enabled_) note_unknown(control);
       }
       if (fd_ != control) close(control);
@@ -260,6 +296,14 @@ void UsbGuitar::scan(std::span<const uint16_t> claimed) noexcept {
     }
     closedir(devices);
     if (fd_ >= 0) break;
+  }
+  if (deferred.control >= 0) {
+    if (fd_ < 0 && usb_detail::identify(deferred.control, vid_, pid_) &&
+        vid_ == deferred.vid && pid_ == deferred.pid) {
+      attempt(deferred.control, deferred.path, deferred.location);
+      if (fd_ >= 0) location_ = deferred.location;
+    }
+    if (fd_ != deferred.control) close(deferred.control);
   }
   if (found) return;
   tried_ = 0;
@@ -272,6 +316,7 @@ void UsbGuitar::scan(std::span<const uint16_t> claimed) noexcept {
 
 bool UsbGuitar::poll(UsbReport& report, std::span<const uint16_t> claimed) noexcept {
   report.size = 0;
+  report.subtype = report.channel = 0;
   // A synchronous system read can wait up to 8 ms. Never repeat that
   // wait in the same Fret Test frame or in an input-thread drain loop.
   if (yield_reader_) {
@@ -284,6 +329,22 @@ bool UsbGuitar::poll(UsbReport& report, std::span<const uint16_t> claimed) noexc
     scan(claimed);
     deadline_ms_ = now + (fd_ < 0 ? kRescanMs : kFirstReportMs);
     if (fd_ < 0) return false;
+  }
+  if (wireless_) {
+    const int result = wireless_->next(now, snapshot_, report);
+    snapshot_ = false;
+    if (result < 0) {
+      close_input();
+      location_ = 0;
+      connected_ = false;
+      deadline_ms_ = now + kRescanMs;
+      snprintf(status_, sizeof(status_), "Xbox 360 receiver disconnected");
+      return false;
+    }
+    connected_ = wireless_->connected();
+    wireless_->describe(status_, details_);
+    yield_reader_ = result > 0 && route() == UsbRoute::usbd;
+    return result > 0;
   }
   // Read a single report to preserve rapid up/down edges in the receive FIFO.
   ssize_t count;

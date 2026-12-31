@@ -132,7 +132,7 @@ class GuitarDriver final : public IInputDriver {
       auto& device = out.emplace_back();
       device.id = slot.id;
       device.name = slot.vid ? guitar_name(slot.vid, slot.pid) : "PlayStation guitar";
-      device.info.type = is_xplorer(slot.vid, slot.pid) ? PadType::kX360 :
+      device.info.type = is_xbox_guitar(slot.vid, slot.pid) ? PadType::kX360 :
                          is_p3_guitar(slot.vid, slot.pid) ? PadType::kPS3 :
                          (!slot.vid || is_ps5_guitar(slot.vid, slot.pid)) ? PadType::kPS5 : PadType::kPS4;
       device.info.vendor = device.identity.vendor = slot.vid;
@@ -155,7 +155,7 @@ class GuitarDriver final : public IInputDriver {
       return rex::Err<PadCapabilities>(ErrorCategory::kNotFound, "Guitar disconnected");
     }
     PadCapabilities caps;
-    caps.subtype = is_xplorer(slot->vid, slot->pid) ? 7 : 6;
+    caps.subtype = slot->subtype;
     caps.supported.buttons = kPadA | kPadB | kPadY | kPadX | kPadLeftShoulder |
                              kPadDPadUp | kPadDPadDown | kPadDPadLeft | kPadDPadRight |
                              kPadStart | kPadBack;
@@ -181,6 +181,7 @@ class GuitarDriver final : public IInputDriver {
     PadDeviceID id{};
     uint16_t vid = 0;
     uint16_t pid = 0;
+    uint8_t subtype = 6, channel = 0;
     Reading reading;
   };
   struct Receivers {
@@ -204,13 +205,18 @@ class GuitarDriver final : public IInputDriver {
     return nullptr;
   }
 
-  void update(size_t i, uint16_t vid, uint16_t pid, const GuitarState& state) {
+  void update(size_t i, uint16_t vid, uint16_t pid, const GuitarState& state,
+              uint8_t subtype = 0, uint8_t channel = 0) {
+    if (!subtype) subtype = is_xplorer(vid, pid) ? 7 : 6;
     std::lock_guard lock(mutex_);
     auto& slot = slots_[i];
-    if (slot.id == kInvalidPadDeviceID || vid != slot.vid || pid != slot.pid) {
+    if (slot.id == kInvalidPadDeviceID || vid != slot.vid || pid != slot.pid ||
+        subtype != slot.subtype || channel != slot.channel) {
       slot = {};
       slot.vid = vid;
       slot.pid = pid;
+      slot.subtype = subtype;
+      slot.channel = channel;
       slot.id = PadDeviceID{revision_.fetch_add(1, std::memory_order_release) + 1};
     }
     slot.reading.update(to_xinput(state));
@@ -243,11 +249,11 @@ class GuitarDriver final : public IInputDriver {
       UsbReport report;
       for (int burst = 0; burst < 32 && usb.poll(report, claimed); ++burst) {
         GuitarState state;
-        if (!decode_guitar(report.vid, report.pid, report.data, report.size, state)) continue;
+        if (!decode_guitar(report.vid, report.pid, report.data, report.size, state, report.subtype)) continue;
 #if REX_PLATFORM_PROSPERO || defined(GH_REGISTERED_TEST)
         if (!i) guitar::usb_state(usb, &state);
 #endif
-        update(i, report.vid, report.pid, state);
+        update(i, report.vid, report.pid, state, report.subtype, report.channel);
       }
 #if REX_PLATFORM_PROSPERO || defined(GH_REGISTERED_TEST)
       if (!i && !usb.connected()) guitar::usb_state(usb, nullptr);

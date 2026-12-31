@@ -13,7 +13,7 @@ from zipfile import ZipFile
 ROOT = Path(__file__).resolve().parents[1]
 APP = ROOT / "build/native"
 TITLE = "PPSA98683"
-ARCHIVE = ROOT / "dist/GHWoR-PS5-Guitar-Reconnect-v1.1.2-rc1.zip"
+ARCHIVE = ROOT / "dist/GHWoR-PS5-Wireless-Guitar-v1.1.2-rc2.zip"
 
 
 def entry_and_code(path):
@@ -33,7 +33,8 @@ def check_update(z, root, home):
                  "userdata/Mods/enabled.txt", "userdata/Mods/imported-gh3/mod.toml",
                  "userdata/profiles/12345678/clonehero/scores.txt", "userdata/B13EBABEBABEBABE/41560883/00000001/save",
                  "userdata/profiles/12345678/B13EBABEBABEBABE/41560883/00000001/save",
-                 "userdata/profiles/12345678/guitar.cfg", "logs/guitar-registration.log",
+                 "userdata/profiles/12345678/guitar.cfg", "userdata/guitar.cfg", "userdata/.guitar-offered",
+                 "logs/guitar-registration.log", "logs/guitar-reconnect.log",
                  "userdata/profiles/12345678/graphics.txt", "userdata/profiles/12345678/.rc3-imported", "userdata/profiles/11111111/ghwor_options.toml",
                  "userdata/0000000000000000/41560883/00000002/pack/songs.txt",
                  "ghwor.toml", "ghwor_options.toml", "assets/installed", "logs/boot.log"):
@@ -98,21 +99,22 @@ def validate():
         assert set(home.rglob("*")) == {home / "isos", marker}
         assert marker.stat().st_size == (ROOT / "deploy" / marker.relative_to(temp)).stat().st_size == 0
         param = json.loads((title / "sce_sys/param.json").read_text())
-        assert param["titleId"] == TITLE and param["contentVersion"] == "02.002.026"
+        assert param["titleId"] == TITLE and param["contentVersion"] == "02.002.027"
         assert param["downloadDataSize"] == 0
         assert not any((title / name).exists() for name in ("isos", "assets", "userdata", ".install", "logs"))
         binary = (title / "eboot.bin").read_bytes()
         assert b"[GHWoR] v1.1.1 CPU initialization complete" not in binary
         assert b"Confirm your guitar" not in binary and b"green + orange" not in binary
-        assert b"[GHWoR] v1.1.2-rc1 CPU initialization complete" in binary
-        assert b"[GHWoR] v1.1.2-rc1 native main reached" in binary
-        assert "Guitar Hero: Warriors of Rock - Ultimate Edition (Guitar Reconnect RC1)" == param["localizedParameters"]["en-US"]["titleName"]
-        assert b"[PS5 build] v1.1.2-rc1 guitar input" in binary
-        assert b"GHWoR PS5 v1.1.2-rc1 | %s" in binary
+        assert b"[GHWoR] v1.1.2-rc2 CPU initialization complete" in binary
+        assert b"[GHWoR] v1.1.2-rc2 native main reached" in binary
+        assert "Guitar Hero: Warriors of Rock - Ultimate Edition (Wireless Guitar RC2)" == param["localizedParameters"]["en-US"]["titleName"]
+        assert b"[PS5 build] v1.1.2-rc2 guitar input" in binary
+        assert b"GHWoR PS5 v1.1.2-rc2 | %s" in binary
         assert b"Xplorer Xbox 360" in binary and b"Guitar Hero PC/Mac" in binary
         assert b"USB INPUT DENIED" in binary and b"[Fret Test] reports=" in binary
         assert b"sceUsbdInterruptTransfer" in binary and b"usb_fs=" in binary
         for label in (b"guitar-registration.log", b"guitar-registration-previous.log", b"guitar-reconnect.log",
+                      b"Xbox 360 wireless", b"Xbox 360 guitar slot=", b"scope=shared", b"assigned_user=",
                       b"guitar.cfg", b"PS5 buttons", b"System HID", b"gameplay pad receiving",
                       b"Guitar Hero P3", b"P3 %04x:%04x", b"whammy_raw=", b"select_seen=",
                       b"reader fallback preferred=", b"failed=%s transfer_error=%d fallback=%d",
@@ -186,8 +188,9 @@ def validate():
                          "Smash Hits | 48 | 1", "Mario Greendale",
                          "checks songs and characters separately", "Choose a rocker", "Change Rocker", "available immediately",
                          "Imported characters do not appear when you first create a profile", "player card", "20 starting rockers",
-                         "Gustavo Garcia", "v1.1.0", "v1.1.2-rc1", "Connect a guitar", "Saved guitar", "Circle", "reconnect automatically",
-                         "guitar-registration.log", "guitar-reconnect.log", "guitar.cfg", "PS5 buttons"):
+                         "Gustavo Garcia", "v1.1.0", "v1.1.2-rc2", "Connect a guitar", "Saved guitar", "Circle", "reconnect automatically",
+                         "guitar-registration.log", "guitar-reconnect.log", "/data/ghwor/userdata/guitar.cfg",
+                         "045e:0719", "045e:0291", "OmniPad CE", "PS5 buttons"):
                 assert text in doc, text
         for line in (ROOT / "ADDITIONAL-TERMS.md").read_text().splitlines():
             if line.startswith("> Includes code"):

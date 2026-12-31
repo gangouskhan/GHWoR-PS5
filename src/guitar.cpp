@@ -5,7 +5,7 @@ namespace gh {
 namespace {
 
 // Report sources and model-specific notes are in docs/guitars.md.
-enum class Format { PS4, PS4Bluetooth, PS5, Xplorer, P3 };
+enum class Format { PS4, PS4Bluetooth, PS5, Xplorer, Wireless, P3 };
 enum class P1 { None, R3, Touchpad, Pedal };
 constexpr uint16_t kFretButtons[] = {0x1000, 0x2000, 0x8000, 0x4000, 0x0100};  // A B Y X LB
 
@@ -19,6 +19,8 @@ struct Device {
 constexpr Device kDevices[] = {
     {0x12ba, 0x0100, Format::P3, P1::None, "Guitar Hero P3"},
     {0x1430, 0x474c, Format::P3, P1::Pedal, "Guitar Hero PC/Mac"},
+    {0x045e, 0x0719, Format::Wireless, P1::None, "Xbox 360 wireless"},
+    {0x045e, 0x0291, Format::Wireless, P1::None, "Xbox 360 wireless"},
     {0x1430, 0x4748, Format::Xplorer, P1::None, "Xplorer Xbox 360"},
     {0x0e6f, 0x0249, Format::PS5, P1::R3, "RIFFMASTER PS5"},
     {0x0e6f, 0x024a, Format::PS4, P1::R3, "RIFFMASTER PS4"},
@@ -77,9 +79,7 @@ bool decode_p3(const uint8_t* report, size_t length, GuitarState& out, bool pc) 
   return true;
 }
 
-bool decode_xplorer(const uint8_t* report, size_t length, GuitarState& out) noexcept {
-  // The four short startup messages on this endpoint are not button states.
-  if (length != 20 || report[0] != 0 || report[1] != 20) return false;
+bool decode_xusb(const uint8_t* report, GuitarState& out) noexcept {
   const auto word = [report](size_t i) {
     return static_cast<uint16_t>(report[i] | (report[i + 1] << 8));
   };
@@ -123,18 +123,32 @@ bool is_xplorer(uint16_t vid, uint16_t pid) noexcept {
   return device && device->format == Format::Xplorer;
 }
 
+bool is_x360_receiver(uint16_t vid, uint16_t pid) noexcept {
+  const Device* device = find_device(vid, pid);
+  return device && device->format == Format::Wireless;
+}
+
 bool is_p3_guitar(uint16_t vid, uint16_t pid) noexcept {
   const Device* device = find_device(vid, pid);
   return device && device->format == Format::P3;
 }
 
 bool decode_guitar(uint16_t vid, uint16_t pid, const uint8_t* report,
-                   size_t length, GuitarState& out) noexcept {
+                   size_t length, GuitarState& out, uint8_t subtype) noexcept {
   out = {};
   const Device* device = find_device(vid, pid);
   if (!device || !report) return false;
   if (device->format == Format::P3) return decode_p3(report, length, out, device->p1 == P1::Pedal);
-  if (device->format == Format::Xplorer) return decode_xplorer(report, length, out);
+  if (device->format == Format::Xplorer)
+    return length == 20 && !report[0] && report[1] == 20 && decode_xusb(report, out);
+  if (device->format == Format::Wireless) {
+    // The receiver wraps the XUSB button and axis fields with a radio
+    // header. The data length can exclude the leading report ID (0x13).
+    if (!guitar_subtype(subtype) || (length != 29 && length != 32 && length != 24) ||
+        report[0] || (report[1] != 1 && report[1] != 3) || report[2] ||
+        report[3] != 0xf0 || report[4] || (report[5] != 19 && report[5] != 20)) return false;
+    return decode_xusb(report + 4, out);
+  }
   // A Bluetooth report can also arrive normalized to the 64-byte layout.
   if (length != 64 && !(device->format == Format::PS4Bluetooth && length == 78)) return false;
   if (report[0] != 0x01) return false;

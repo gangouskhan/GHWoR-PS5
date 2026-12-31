@@ -97,7 +97,9 @@ struct Attempts {
 class UsbInput {
  public:
   UsbInput(uint16_t vid, uint16_t pid, usb_detail::InputEndpoint endpoint)
-      : vid_(vid), pid_(pid), input_(endpoint) {}
+      : vid_(vid), pid_(pid), input_(endpoint) {
+    memcpy(query_data_, status_request, sizeof(status_request));
+  }
   UsbInput(const UsbInput&) = delete;
   UsbInput& operator=(const UsbInput&) = delete;
   ~UsbInput() {
@@ -123,13 +125,53 @@ class UsbInput {
     if (!guitar_name(vid_, pid_) || !input_.packet || input_.packet > sizeof(bytes_) ||
         input_.address < 0x81 || input_.address > 0x8f) return false;
     if (method == UsbRoute::hid)
-      return !is_xplorer(vid_, pid_) && begin_hid(control, attempts.system);
+      return !is_xbox_guitar(vid_, pid_) && begin_hid(control, attempts.system);
     if (method == UsbRoute::fs) {
       const bool ok = begin_fs(control, path, attempts.fs);
       attempts.read_only = read_only_;
       return ok;
     }
     return method == UsbRoute::usbd && begin_service(bus, address, attempts.service);
+  }
+
+  // The only OUT transfer: ask a validated Xbox 360 radio interface to
+  // report an already paired controller. Never send this to a HID guitar,
+  // an Xplorer, or a headset. A denied query still permits passive pairing.
+  static constexpr uint8_t status_request[12]{0x08, 0x00, 0x0f, 0xc0};
+  bool query_receiver() {
+    if (!is_x360_receiver(vid_, pid_) || input_.address != 0x81 + input_.interface_id ||
+        input_.interface_id > 6 || input_.interface_id % 2) return false;
+    const uint8_t endpoint = input_.address & 15;
+    if (device_) {
+      int sent = 0;
+      return !api_->interrupt(device_, endpoint, query_data_, sizeof(query_data_), &sent, 12) &&
+             sent == sizeof(query_data_);
+    }
+    if (!can_query_ || querying_) return false;
+    if (!query_open_) {
+      usb_fs_open request{};
+      request.max_bufsize = input_.packet;
+      request.max_frames = 1;
+      request.ep_index = 1;
+      request.ep_no = endpoint;
+      if (ioctl(fs_fd_, USB_FS_OPEN, &request) != 0) return false;
+      query_open_ = true;
+      if (request.max_bufsize < sizeof(query_data_) || request.max_frames != 1) {
+        can_query_ = false;
+        return false;
+      }
+    }
+    auto& query = transfers_[1];
+    query_length_ = sizeof(query_data_);
+    query.ppBuffer = &query_buffer_;
+    query.pLength = &query_length_;
+    query.nFrames = 1;
+    query.aFrames = query.status = 0;
+    query.timeout = 150;
+    usb_fs_start start{};
+    start.ep_index = 1;
+    querying_ = ioctl(fs_fd_, USB_FS_START, &start) == 0;
+    return querying_;
   }
 
   // Returns a packet length or a negative errno. Never returns data from a
@@ -141,7 +183,8 @@ class UsbInput {
     }
     if (device_) {
       int got = 0;
-      const int rc = api_->interrupt(device_, input_.address, out, input_.packet, &got, 8);
+      const unsigned wait = is_x360_receiver(vid_, pid_) ? 2 : 8;
+      const int rc = api_->interrupt(device_, input_.address, out, input_.packet, &got, wait);
       if (rc == -7) return -EAGAIN;  // libusb timeout
       if (rc) { transfer_error_ = rc; return -EIO; }
       if (got < 0 || got > input_.packet) return -EIO;
@@ -150,6 +193,11 @@ class UsbInput {
     usb_fs_complete done{};
     if (ioctl(fs_fd_, USB_FS_COMPLETE, &done) < 0)
       return errno == EBUSY ? -EAGAIN : -errno;
+    if (done.ep_index == 1 && querying_) {
+      querying_ = false;
+      if (transfers_[1].status) can_query_ = false;
+      return -EAGAIN;
+    }
     pending_ = false;
     if (done.ep_index || ep_.aFrames > 1 || length_ > input_.packet) return -EIO;
     if (ep_.status && ep_.status != USB_ERR_TIMEOUT) {
@@ -168,7 +216,12 @@ class UsbInput {
   const usb_detail::InputEndpoint input_;
   int hid_fd_ = -1, fs_fd_ = -1, transfer_error_ = 0;
   bool initialized_ = false, opened_ = false, pending_ = false, replaced_ = false, read_only_ = false;
-  usb_fs_endpoint ep_{};
+  usb_fs_endpoint transfers_[2]{};
+  usb_fs_endpoint& ep_ = transfers_[0];
+  bool can_query_ = false, query_open_ = false, querying_ = false;
+  uint8_t query_data_[sizeof(status_request)]{};
+  void* query_buffer_ = query_data_;
+  uint32_t query_length_ = 0;
   uint8_t bytes_[sizeof(UsbReport::data)]{};
   void* buffer_ = bytes_;
   uint32_t length_ = 0;
@@ -192,6 +245,9 @@ class UsbInput {
     usb_fs_uninit finish{};
     if (pending_) ioctl(fs_fd_, USB_FS_STOP, &stop);
     if (opened_) ioctl(fs_fd_, USB_FS_CLOSE, &end);
+    stop.ep_index = end.ep_index = 1;
+    if (querying_) ioctl(fs_fd_, USB_FS_STOP, &stop);
+    if (query_open_) ioctl(fs_fd_, USB_FS_CLOSE, &end);
     if (initialized_) ioctl(fs_fd_, USB_FS_UNINIT, &finish);
     close(fs_fd_);
     fs_fd_ = -1;
@@ -244,8 +300,8 @@ class UsbInput {
       snprintf(result, sizeof(result), "%s(%d)", step, error);
       return false;
     };
-    // FreeBSD libusb opens a separate read/write transfer handle. We only
-    // submit interrupt IN on the verified endpoint. No device writes or configuration changes.
+    // FreeBSD libusb opens a separate read/write transfer handle.
+    // Only verified wireless radio interfaces can request an OUT endpoint.
     fs_fd_ = open(path, O_RDWR | O_NONBLOCK);
     if (fs_fd_ < 0 && (errno == EACCES || errno == EPERM)) {
       // Some hosts also support interrupt IN with just read access.
@@ -261,9 +317,15 @@ class UsbInput {
       return fail("changed", ENODEV);
     }
     usb_fs_init init{};
-    init.pEndpoints = &ep_;
-    init.ep_index_max = 1;
-    if (ioctl(fs_fd_, USB_FS_INIT, &init) != 0) return fail("init", errno);
+    init.pEndpoints = transfers_;
+    can_query_ = !read_only_ && is_x360_receiver(vid_, pid_);
+    init.ep_index_max = can_query_ ? 2 : 1;
+    if (ioctl(fs_fd_, USB_FS_INIT, &init) != 0) {
+      if (!can_query_) return fail("init", errno);
+      can_query_ = false;
+      init.ep_index_max = 1;
+      if (ioctl(fs_fd_, USB_FS_INIT, &init) != 0) return fail("init", errno);
+    }
     initialized_ = true;
     usb_fs_open request{};
     request.max_bufsize = input_.packet;

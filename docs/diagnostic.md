@@ -8,6 +8,10 @@ Hold **Triangle** on the DualSense at the opening screen. Fret Test works before
 
 Use **P3** on the slider and **1** on the dial. Connect a USB data cable or the paired receiver, one at a time. Look for **GUITAR HERO P3** and **RECEIVING**. Check the main frets, both strum directions and whammy. Lift the neck, return it to level and point it down. Only the lift should activate tilt. Use [registration](guitars.md#multi-platform-les-paul-in-p3-mode) to check Start and Select and create the report.
 
+## Xbox 360 wireless test
+
+Disable OmniPad CE for this test. Connect the USB receiver, enter Fret Test and switch the guitar on. Pair it with the receiver if needed. Check for **Xbox 360 wireless** and a guitar slot number. Play each fret, strum both ways and hold a chord for several seconds. Try the whammy bar and tilt. Power off the guitar and check that held controls clear. Switch it on again and check the next strum. Use DualSense **Options** to leave. Complete [registration after Disc Setup](guitars.md#xbox-360-wireless-receiver-test) to save the preference and create a shareable log.
+
 ## Wired Xplorer test
 
 Plug the Xplorer into a PS5 USB port before launch. Close any standalone USB diagnostic first. Check for **XPLORER XBOX 360** and **RECEIVING**. Use the five main frets. The solo bank stays dark. Strum in each direction and verify one count per press. D-pad up and down also increment the strum counters.

@@ -7,6 +7,7 @@
 namespace gh {
 
 class UsbInput;
+class WirelessReceiver;
 enum class UsbRoute : uint8_t { direct, fs, usbd, hid };
 
 struct UsbReport {
@@ -14,6 +15,7 @@ struct UsbReport {
   uint16_t pid = 0;
   uint8_t data[128]{};
   size_t size = 0;
+  uint8_t channel = 0, subtype = 0;  // one-based Xbox radio slot, zero for wired
 };
 
 // Single reader. Poll regularly on the input thread and clear held buttons
@@ -29,6 +31,8 @@ class UsbGuitar {
   // waiting for its first sample. All readers in a group use one I/O thread.
   uint16_t location() const noexcept { return location_; }
   bool poll(UsbReport& report, std::span<const uint16_t> claimed = {}) noexcept;
+  // A change-only wireless controller may be silent across a menu handoff.
+  void request_snapshot() noexcept { snapshot_ = true; }
   bool connected() const noexcept { return connected_; }
   const char* status() const noexcept { return status_; }
   const char* details() const noexcept { return details_; }
@@ -66,6 +70,8 @@ class UsbGuitar {
   int open_input(int control, const char* control_path, unsigned bus, unsigned address) noexcept;
   void close_input() noexcept;
   UsbInput* alternate_ = nullptr;
+  WirelessReceiver* wireless_ = nullptr;
+  bool snapshot_ = false;
   int fd_ = -1;
   uint16_t location_ = 0;
   uint16_t vid_ = 0;

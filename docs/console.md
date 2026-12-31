@@ -1,10 +1,10 @@
 # Guitar Hero Warriors of Rock • Ultimate Edition 2.2.0 for PS5
 
-## PS5 homebrew v1.1.2-rc1
+## PS5 homebrew v1.1.2-rc2
 
 **Updating to this test build?** Replace only the existing `PPSA98683` folder with the one from this ZIP. Keep `/data/ghwor/` intact, including the shader cache, profiles, guitar settings and imports.
 
-**Guitar Reconnect RC1** — Saved **PS5 buttons** controls now reconnect automatically at launch and after a disconnect. For a wireless Xbox 360 guitar mapped through OmniPad CE, keep OmniPad CE running and use the same PS5 player. This build needs a hardware test with that setup.
+**Wireless Guitar RC2** adds experimental support for Xbox 360 wireless guitars through a USB receiver. One guitar registration now works across local users. Scores, saves, achievements and game settings stay with the PS5 user who launches the game.
 
 For a frame pacing report, keep the same graphics mode, instrument, song, difficulty and venue. Finish the song twice, then look for `[PS5 frames]`, `[PS5 pacing]`, `[PS5 pipelines]` and `[frames] the song:` in the newest `/data/ghwor/logs/ghwor_*.log`. Share just those lines for each run. The timing figures describe the game and its Vulkan queue. Your TV or overlay can report different values.
 
@@ -12,7 +12,11 @@ For a frame pacing report, keep the same graphics mode, instrument, song, diffic
 
 ### Register a guitar
 
-**Guitar Setup** runs from the game tile. Players updating from v1.1.0 can register a guitar after Disc Setup. If you already saved **PS5 buttons** in v1.1.1, launch with just the guitar connected to your PS5 user. If several controllers are connected, register the guitar once in this build so the game can remember which player to use.
+**Guitar Setup** runs from the game tile after Disc Setup. Players updating from v1.1.0 or a v1.1.1 **PS5 buttons** setup should register once. RC2 can import an unambiguous RC1 player assignment or a matching USB or PS5 guitar preference. If old profiles disagree, register again. Leave your profile folders in place.
+
+**Xbox 360 wireless test** — Turn off OmniPad CE for the native test. Plug a Microsoft Xbox 360 Wireless Gaming Receiver for Windows directly into the PS5. Start the game, press **Triangle** after Disc Setup, then switch on the guitar. Pair it with the receiver if needed. If setup is waiting for a guitar link, turn the guitar off and back on while the screen is open. Look for **Xbox 360 wireless** and follow the checks below. Keep the DualSense handy to save. RC2 takes one guitar per receiver on any of its four radio slots. Physical compatibility with the Logitech guitar still needs confirmation.
+
+**If you use OmniPad CE** — Test it separately. Put the DualSense on P1 and the guitar on P2. Sign in both users and register the mapped guitar as **PS5 buttons**. Either user can launch the game. Keep the guitar on the same user and port. If the mapper combines both devices into one controller, the game cannot separate their buttons.
 
 The app tries the saved input method first for a matching USB guitar. If it fails to open or stops delivering valid input, the app tries the remaining compatible methods, including **USB FS** and **USBD**. A working fallback applies to this session. Register again to change the saved preference.
 
@@ -24,14 +28,14 @@ The app tries the saved input method first for a matching USB guitar. If it fail
 4. Push and release the whammy bar, then raise and lower the neck. Tap **Options** to skip an unavailable motion. **PS5 buttons** mode skips these checks because it receives only button presses.
 5. At **Review controls**, try the guitar’s pause and Star Power buttons. On the multi-platform Les Paul, tap **Start**, release it, then tap **Select**. Note whether **Pause** and **Star button** each change to **OK**. Press **Cross** on the DualSense to save and play, or **Triangle** to retry. Release all buttons. Try the guitar in **Quickplay+**.
 
-The app saves the input method and calibration in `guitar.cfg` under the launching PS5 user’s profile. In **PS5 buttons** mode, the guitar will reconnect automatically. Turn it on for the same local player, leave the controls released and let the **Saved guitar** countdown finish. If the guitar disconnects in a song, reconnect it to the same player and release the controls before playing again.
+Pressing **Cross** at review saves one guitar preference and its calibration in `/data/ghwor/userdata/guitar.cfg`. Changing the registration changes it for every local user. Each user keeps their own game saves. In **PS5 buttons** mode the guitar will reconnect automatically. Turn it on for the same local player, release the controls and let the **Saved guitar** countdown finish. If the guitar disconnects, reconnect to the same player and release the controls again.
 
-**To use a DualSense instead**, press **Circle** at **Saved guitar**. This applies for one launch. A DualSense on the same player and port can look identical to a button-mapped guitar. Press **Triangle** to change the saved registration.
+**To use a DualSense instead of a button mapping**, press **Circle** at **Saved guitar**. This applies for one launch. A DualSense on the exact same player and port can look identical to a mapped guitar. Press **Triangle** to change the saved registration.
 
 #### Share your guitar log on GitHub
 
 1. Complete registration and try a song in **Quickplay+**. If setup stalls, **hold Options on the DualSense for two seconds** to finish the report and keep your previous settings.
-2. Close the game and use your PS5 file manager to copy `/data/ghwor/logs/guitar-registration.log` to your computer. If the problem appears when you reopen the game, also copy `/data/ghwor/logs/guitar-reconnect.log` from that launch.
+2. Close the game and use your PS5 file manager to copy `/data/ghwor/logs/guitar-registration.log` to your computer. If the problem appears when you reopen the game, also copy `/data/ghwor/logs/guitar-reconnect.log` from that launch. For an Xbox 360 wireless guitar, include the receiver model, whether OmniPad CE was running, which user launched and which user had the guitar. Use P1 and P2 in place of account names.
 3. Review the files for personal information. Open a matching issue or [create a GitHub issue](https://github.com/gangouskhan/GHWoR-PS5/issues/new). Drag the log into the comment box and wait for the upload to finish. If GitHub rejects the extension, rename the copy to `guitar-registration.txt`.
 4. Include the build number from the top of your log, PS5 firmware, exact guitar model, mode (for example P3, dial 1), cable or receiver, and front or rear USB port. Say which checks passed, how the guitar played in a song and whether it reconnected. For a failed check, say what you pressed and what the screen showed. Submit the issue or comment.
 
@@ -150,6 +154,7 @@ Start the PlayStation RIFFMASTER, SG or Kramer in **PS5 mode**. The app also rec
 | Guitar | Connection | Recognized USB IDs |
 | --- | --- | --- |
 | CRKD Gibson Les Paul Blueberry Burst Pro (multi-platform, P3 test) | Wired / 2.4 GHz USB receiver | `12ba:0100` |
+| Xbox 360 wireless five-fret guitars, including Logitech (experimental) | Xbox 360 USB wireless receiver | `045e:0719` / `045e:0291` |
 | RedOctane Xplorer (Xbox 360 test) | Wired USB | `1430:4748` |
 | PS3 Guitar Hero Les Paul, World Tour, GH5 and Warriors of Rock (test candidates) | Matching USB receiver | `12ba:0100` |
 | Guitar Hero PC/Mac, including World Tour (experimental) | USB receiver | `1430:474c` |
@@ -160,7 +165,7 @@ Start the PlayStation RIFFMASTER, SG or Kramer in **PS5 mode**. The app also rec
 
 **Gibson SG 20th Anniversary** — Check the PlayStation version against the SG IDs above. The port recognizes both generations of SG reports. The anniversary edition still needs a physical test.
 
-**Hardware reports.** The wired multi-platform Les Paul passed registration through USB FS and reached gameplay on RC2. A player reported success with Xplorer Test 2. The exact Xplorer reader remains unconfirmed. The older PS3 models share a USB ID and can differ in tilt behaviour. Try Select for Star Power and report your result. Please share results for your exact guitar and connection.
+**Hardware reports.** The wired multi-platform Les Paul passed registration through USB FS and reached gameplay on v1.1.1-rc2. A player reported success with Xplorer Test 2. The exact Xplorer reader remains unconfirmed. The older PS3 models share a USB ID and can differ in tilt behaviour. Try Select for Star Power and report your result. Please share results for your exact guitar and connection.
 
 **Connection limits.** The PS4 Mad Catz Stratocaster and PDP Jaguar have report decoders only. This app cannot pair Bluetooth guitars. Xbox RIFFMASTER, keyboard mode and six-fret guitars remain unsupported.
 
@@ -185,7 +190,7 @@ To compare performance, play the same song twice in Quickplay+ with the same ven
 
 Launch from the tile with your own PS5 user. After Disc Setup, the game displays who will own the session. The launch user keeps the progress, scores, in-game achievements and player settings. Other local players join as guests. To switch save owners, close the game completely, switch PS5 users and start the game again. Changing controllers or resuming an open session keeps the original owner.
 
-Each user gets a folder under `/data/ghwor/userdata/profiles/`. Its name is the eight-digit hexadecimal local PS5 user ID, so changing a display name keeps the same saves. If the app cannot identify the launch user, it reports an error before starting gameplay. The song library, game files and caches are shared.
+Each user gets a folder under `/data/ghwor/userdata/profiles/`. Its name is the eight-digit hexadecimal local PS5 user ID, so changing a display name keeps the same saves. If the app cannot identify the launch user, it reports an error before starting gameplay. The guitar registration, song library, game files and caches are shared.
 
 **Moving a shared save from the original pre-v1.0.0 RC3** — When **Existing save found** appears, hold **Square** for one second on the launch user's DualSense to copy the shared save into that user's new profile. Wait eight seconds to start fresh and leave the import available to another new profile. The prompt appears only when creating a profile and stops after the first successful import. The copy includes the default RC3 user's settings, save headers and achievements. Original files stay in place.
 
@@ -200,7 +205,7 @@ Each user gets a folder under `/data/ghwor/userdata/profiles/`. Its name is the 
 - For missing content, check `logs/boot.log` for the disc name and the separate song and character results. If setup reports an incomplete pack, close the game and move only the affected pack to a backup location before retrying with the original ISO.
 - If the tile never appears, check folder nesting and refresh the homebrew app list. Do not launch the individual `eboot.bin` file.
 - If the disc is rejected, the required Xbox 360 base executable is 10,006,528 bytes with CRC32 `62201F03` and media ID `664C4807`. Setup checks the version automatically.
-- Check `/data/ghwor/logs/boot.log` after launch. If it is missing, look for `[GHWoR]` in klog. The first three messages should show `v1.1.2-rc1 native app entry`, `v1.1.2-rc1 CPU initialization complete` and `v1.1.2-rc1 native main reached` in that order. The boot log records the data folder check, the ISO count and each disc checked. Look for `Filesystem detail` if a file operation fails. See the [display notes](video.md). A failed optional import leaves the base game available.
+- Check `/data/ghwor/logs/boot.log` after launch. If it is missing, look for `[GHWoR]` in klog. The first three messages should show `v1.1.2-rc2 native app entry`, `v1.1.2-rc2 CPU initialization complete` and `v1.1.2-rc2 native main reached` in that order. The boot log records the data folder check, the ISO count and each disc checked. Look for `Filesystem detail` if a file operation fails. See the [display notes](video.md). A failed optional import leaves the base game available.
 - If the game stops after profile loading, check the newest `/data/ghwor/logs/ghwor_*.log`. The line `PS5 guest memory: registered all views in the reserved range` confirms the address lookup and view registration succeeded. Look for `PS5 Vulkan pipeline workers started` to check graphics startup. A failed thread request now records its error number and requested stack size. Keep the installation and saves in place.
 
 - If a song plays while the screen stays on loading, check the newest game log for `[song sync]`, `[PS5 chart]` and `[CRASH]`. The `PS5 clock resolution` line in `boot.log` gives the console clock values. The usual tick ratio is 1/20. A recovered note means an old note left the buffer before the player update. The game resumes at the earliest note still available.

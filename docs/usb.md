@@ -10,6 +10,8 @@ Bluetooth pairing is outside this USB backend.
 | No supported USB guitar | The receiver is absent, hidden, or has an unknown ID. Check the receiver and mode selector. |
 | Discovery, directory, or config error | The application could not access a device description. The number is the system error code. |
 | No unique XUSB input | The wired Xplorer does not expose the expected subtype 7 guitar interface and 32-byte endpoint. |
+| Xbox 360 receiver waiting for guitar link | Turn the guitar off and on while registration is open. Pair with the receiver if needed. Check the slot and subtype in the log. |
+| Xbox 360 guitar | A radio slot identified a guitar. Complete the controls test to verify input. |
 | No unique HID input | The configuration lacks a single eligible guitar input endpoint. |
 | `direct=13` | Direct access was denied. Check the same line for another active reader and look for `receiving` to confirm input. |
 | USB input denied | The system identified a guitar but refused USB input. Try the PS5 controller checks during registration. |
@@ -29,6 +31,16 @@ For the Xplorer, the app selects interface 0, alternate 0, class `ff/5d/01`, XUS
 For PlayStation guitars the reader identifies a unique non-boot HID interrupt IN endpoint from the [active configuration](https://www.usb.org/document-library/usb-20-specification). It uses the actual interface number, endpoint and packet size. A composite receiver may have unrelated interfaces.
 
 For [Guitar Hero P3](guitars.md#multi-platform-les-paul-in-p3-mode) (`12ba:0100`) and PC/Mac (`1430:474c`), the HID input must hold at least 27 bytes. The reader requests the endpoint capacity and checks the actual number of bytes returned. Only an exact 27-byte report is decoded. The first byte contains the frets.
+
+### Xbox 360 wireless
+
+The [Xbox 360 wireless protocol](https://github.com/InvoxiPlayGames/x360-research/blob/master/hardware/usb-protocols/argon.md) uses four controller interfaces on the `045e:0719` and `045e:0291` receivers. The app validates the configuration and the interrupt pairs on interfaces 0, 2, 4 and 6. It leaves audio interfaces alone. USB FS goes first by default, followed by direct USB and USBD. A saved reader has priority. An unanswered initial open can yield to another reader after 650 ms.
+
+For pre-paired controllers the reader can send the 12-byte status request used by [SDL’s Xbox 360 wireless driver](https://github.com/libsdl-org/SDL/blob/main/src/joystick/hidapi/SDL_hidapi_xbox360w.c). It can retry once on a connection without identity. This is the only output request. If output is unavailable the app can still listen while the guitar reconnects. It sends no pairing, power, LED or vibration commands.
+
+The app uses the link report’s [XInput subtype](https://learn.microsoft.com/en-us/windows/win32/xinput/xinput-and-controller-subtypes) to accept guitar (6), alternate guitar (7) or bass (11). The radio slot is independent of the PS5 player. One guitar is active per receiver. A disconnect or replacement clears held notes. Input arrives on changes, so an idle channel or held note has no two-second timeout. Setup and gameplay share the same open reader.
+
+### Wired Xplorer and PlayStation readers
 
 With no saved preference the app tries direct USB, then the compatible readers below in order. On a matching model the saved method goes first, even when it is System HID or USBD. If an open fails, the app closes the failed reader before trying another. A changed device needs a fresh scan. Xplorer skips System HID.
 
@@ -54,8 +66,8 @@ that some processes cannot read the endpoint.
 Only during manual registration, the app also checks cached USB descriptors for an unrecognised product from a known guitar vendor. A single non-boot HID input with packet capacity from 27 to 128 bytes can produce a diagnostic hint. Up to four different IDs are listed, with interface, endpoint and capacity. No input handle is opened on these devices. A hint may refer to an accessory from the same vendor and does not establish compatibility.
 
 Poll regularly and consume each valid report in order. A temporary lack of
-data leaves the last state held. An unplug, read failure or two seconds with
-no valid reports clears the connection. The caller should release any held
+data leaves the last state held. An unplug or read failure clears the connection.
+For continuously reporting devices, two seconds without valid input also clears it. The caller should release any held
 inputs when `connected()` becomes false. The timeout assumes the receiver
 keeps sending reports at rest.
 

@@ -24,6 +24,7 @@ struct Config {
   // denotes a v1 registration, which didn't record the local player.
   int32_t button_user = 0;
   bool special_port = false;
+  bool operator==(const Config&) const = default;
   bool native() const { return method == Method::buttons || method == Method::instrument; }
   void calibrate(GuitarState& state) const;
   UsbRoute usb_route() const;
